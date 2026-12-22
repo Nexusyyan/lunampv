@@ -1,0 +1,27 @@
+{
+  "id": "online-danmaku",
+  "name": "Online Stream & Danmaku",
+  "version": "0.1.0",
+  "description": "Resolve Bilibili, YouTube, HLS, and DASH streams via yt-dlp with 60fps Canvas danmaku and OS Keychain Bilibili QR login.",
+  "author": "LunaMPV",
+  "apiVersion": "1.0",
+  "entry": "index.js",
+  "slots": [
+    "hud-overlay",
+    "inspector-tab",
+    "empty-state-action",
+    "toolbar-action",
+    "settings-tab"
+  ],
+  "capabilities": [
+    "mpv",
+    "subprocess",
+    "keychain",
+    "http-fetch",
+    "storage"
+  ],
+  "locales": {
+    "en": "locales/en.json",
+    "zh-CN": "locales/zh-CN.json"
+  }
+}

@@ -1,0 +1,1213 @@
+// LunaMPV first-party plugin: Online Stream Resolver, 60fps Canvas Danmaku, and Bilibili QR Login.
+
+import {
+  clearCookiesFromKeychain,
+  formatCookieHeader,
+  generateBilibiliQr,
+  loadCookiesFromKeychain,
+  pollBilibiliQr,
+  saveCookiesToKeychain,
+  summarizeAuthState,
+} from "./bilibili-auth.js";
+import {
+  DEFAULT_DANMAKU_CONFIG,
+  DanmakuCanvasRenderer,
+  DanmakuLayoutEngine,
+  parseBilibiliXml,
+} from "./danmaku-engine.js";
+import { renderQrSvg } from "./qr-encoder.js";
+import {
+  DEFAULT_USER_AGENT,
+  buildYtDlpArgs,
+  fetchBilibiliCid,
+  parseYtDlpJson,
+  selectQualityTier,
+  validateStreamUrl,
+} from "./stream-resolver.js";
+
+const STYLE_ID = "luna-plugin-style-online-danmaku";
+const STORAGE_KEY = "online_danmaku_prefs";
+const AREA_OPTIONS = [0.25, 0.5, 0.75, 1.0];
+
+const PLUGIN_CSS = `
+.od-root {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md, 12px);
+  font-family: var(--font-body, -apple-system, BlinkMacSystemFont, sans-serif);
+  font-size: var(--text-body, 13.5px);
+  line-height: var(--leading-body, 1.45);
+  color: var(--color-cinema-text-primary, #f8fafc);
+}
+.od-root[data-surface="settings"] {
+  color: var(--color-dark-text-primary, #f1f5f9);
+}
+.od-root[data-surface="settings"][data-theme="light"] {
+  color: var(--color-light-text-primary, #0f172a);
+}
+.od-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm, 8px);
+  padding-bottom: var(--spacing-md, 12px);
+  border-bottom: 1px solid var(--color-cinema-hairline, rgba(226, 238, 255, 0.18));
+}
+.od-section:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+.od-root[data-surface="settings"] .od-section {
+  border-bottom-color: var(--color-dark-border, #263248);
+}
+.od-root[data-surface="settings"][data-theme="light"] .od-section {
+  border-bottom-color: var(--color-light-border, #dce3ee);
+}
+.od-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.od-title {
+  margin: 0;
+  font-size: var(--text-label, 12.5px);
+  font-weight: 600;
+  color: var(--color-cinema-text-secondary, #cbd5e1);
+}
+.od-root[data-surface="settings"][data-theme="light"] .od-title {
+  color: var(--color-light-text-secondary, #334155);
+}
+.od-label {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--color-cinema-text-secondary, #cbd5e1);
+}
+.od-root[data-surface="settings"][data-theme="light"] .od-label {
+  color: var(--color-light-text-secondary, #334155);
+}
+.od-muted {
+  font-size: 11.5px;
+  color: var(--color-cinema-text-secondary, #cbd5e1);
+}
+.od-root[data-surface="settings"][data-theme="light"] .od-muted {
+  color: var(--color-light-text-muted, #475569);
+}
+.od-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.od-input, .od-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 9px;
+  border-radius: var(--radius-sm, 8px);
+  border: 1px solid var(--color-cinema-hairline, rgba(226, 238, 255, 0.18));
+  background: rgba(0, 0, 0, 0.28);
+  color: var(--color-cinema-text-primary, #f8fafc);
+  font-size: 12.5px;
+}
+.od-input-mono {
+  font-family: var(--font-telemetry, ui-monospace, monospace);
+  font-size: 12px;
+}
+.od-textarea {
+  min-height: 54px;
+  resize: vertical;
+  font-family: var(--font-body, -apple-system, BlinkMacSystemFont, sans-serif);
+}
+.od-root[data-surface="settings"] .od-input {
+  background: var(--color-dark-canvas, #0c1018);
+  border-color: var(--color-dark-border, #263248);
+  color: var(--color-dark-text-primary, #f1f5f9);
+}
+.od-root[data-surface="settings"][data-theme="light"] .od-input {
+  background: var(--color-light-surface, #ffffff);
+  border-color: var(--color-light-border-strong, #c2cdde);
+  color: var(--color-light-text-primary, #0f172a);
+}
+.od-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.od-row-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.od-btn {
+  padding: 6px 10px;
+  border-radius: var(--radius-sm, 8px);
+  border: 1px solid var(--color-cinema-hairline, rgba(226, 238, 255, 0.18));
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--color-cinema-text-primary, #f8fafc);
+  font-size: var(--text-label, 12.5px);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: opacity 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.od-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+.od-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.od-btn-primary {
+  background: var(--color-dark-accent, #8ab4f8);
+  border-color: transparent;
+  color: var(--color-dark-on-accent, #0b1220);
+  font-weight: 600;
+}
+.od-root[data-surface="settings"][data-theme="light"] .od-btn {
+  background: var(--color-light-surface-subtle, #edf1f7);
+  border-color: var(--color-light-border, #dce3ee);
+  color: var(--color-light-text-primary, #0f172a);
+}
+.od-root[data-surface="settings"][data-theme="light"] .od-btn-primary {
+  background: var(--color-light-accent, #2563eb);
+  border-color: transparent;
+  color: var(--color-light-on-accent, #ffffff);
+}
+.od-tiers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.od-tier-btn {
+  padding: 4px 8px;
+  border-radius: var(--radius-xs, 6px);
+  border: 1px solid var(--color-cinema-hairline, rgba(226, 238, 255, 0.18));
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--color-cinema-text-primary, #f8fafc);
+  font-family: var(--font-telemetry, ui-monospace, monospace);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.od-tier-btn[data-active="true"] {
+  background: var(--color-dark-accent, #8ab4f8);
+  color: var(--color-dark-on-accent, #0b1220);
+  border-color: transparent;
+}
+.od-seg {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--radius-md, 10px);
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid var(--color-cinema-hairline, rgba(226, 238, 255, 0.18));
+}
+.od-seg-btn {
+  padding: 5px 4px;
+  border: none;
+  border-radius: var(--radius-xs, 6px);
+  background: transparent;
+  color: var(--color-cinema-text-secondary, #cbd5e1);
+  font-family: var(--font-telemetry, ui-monospace, monospace);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.od-seg-btn[data-active="true"] {
+  background: var(--color-dark-accent, #8ab4f8);
+  color: var(--color-dark-on-accent, #0b1220);
+  font-weight: 600;
+}
+.od-slider {
+  width: 100%;
+  accent-color: var(--color-dark-accent, #8ab4f8);
+}
+.od-tnum {
+  font-family: var(--font-telemetry, ui-monospace, monospace);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-cinema-text-secondary, #cbd5e1);
+}
+.od-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill, 999px);
+  font-family: var(--font-telemetry, ui-monospace, monospace);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--color-cinema-text-secondary, #cbd5e1);
+}
+.od-pill[data-tone="ok"] {
+  background: rgba(74, 222, 128, 0.16);
+  color: var(--color-dark-success, #4ade80);
+}
+.od-root[data-surface="settings"][data-theme="light"] .od-pill[data-tone="ok"] {
+  background: rgba(21, 128, 61, 0.12);
+  color: var(--color-light-success, #15803d);
+}
+.od-qr-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--radius-md, 10px);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--color-cinema-hairline, rgba(226, 238, 255, 0.18));
+}
+.od-root[data-surface="settings"][data-theme="light"] .od-qr-box {
+  background: var(--color-light-surface-subtle, #edf1f7);
+  border-color: var(--color-light-border, #dce3ee);
+}
+.od-qr-frame {
+  padding: 8px;
+  border-radius: var(--radius-sm, 8px);
+  background: #ffffff;
+  line-height: 0;
+}
+.od-canvas-host {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: hidden;
+}
+.od-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.od-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+@media (prefers-reduced-motion: reduce) {
+  .od-btn { transition: none; }
+}
+`;
+
+function injectStyle() {
+  if (typeof document === "undefined" || !document.head) return;
+  if (document.getElementById(STYLE_ID)) return;
+  const style = document.createElement("style");
+  style.id = STYLE_ID;
+  style.textContent = PLUGIN_CSS;
+  document.head.appendChild(style);
+}
+
+function removeStyle() {
+  if (typeof document === "undefined") return;
+  const el = document.getElementById(STYLE_ID);
+  if (el && el.parentNode) el.parentNode.removeChild(el);
+}
+
+function formatVars(template, vars) {
+  if (typeof template !== "string" || !vars) return String(template || "");
+  return template.replace(/\{(\w+)\}/g, (_, k) =>
+    vars[k] !== undefined && vars[k] !== null ? String(vars[k]) : `{${k}}`,
+  );
+}
+
+function makeTranslator(ctx) {
+  return (key, vars) => {
+    const raw = typeof ctx.t === "function" ? ctx.t(key, vars) : key;
+    return formatVars(raw, vars);
+  };
+}
+
+function el(tag, attrs, children) {
+  const node = document.createElement(tag);
+  if (attrs) {
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v === undefined || v === null) continue;
+      if (k === "className") node.className = v;
+      else if (k === "textContent") node.textContent = v;
+      else if (k === "innerHTML") node.innerHTML = v;
+      else if (k === "checked") node.checked = Boolean(v);
+      else if (k === "value") node.value = String(v);
+      else if (k.startsWith("on") && typeof v === "function") {
+        node.addEventListener(k.slice(2).toLowerCase(), v);
+      } else {
+        node.setAttribute(k, String(v));
+      }
+    }
+  }
+  if (Array.isArray(children)) {
+    for (const child of children) {
+      if (child === null || child === undefined) continue;
+      node.appendChild(
+        typeof child === "string" ? document.createTextNode(child) : child,
+      );
+    }
+  }
+  return node;
+}
+
+export function activate(ctx) {
+  injectStyle();
+  const tr = makeTranslator(ctx);
+  const engine = new DanmakuLayoutEngine({ config: DEFAULT_DANMAKU_CONFIG });
+
+  const state = {
+    inputUrl: "",
+    resolving: false,
+    resolved: null,
+    selectedTierId: "1080P60",
+    cidInput: "",
+    danmakuCount: 0,
+    config: { ...DEFAULT_DANMAKU_CONFIG },
+    authSummary: { loggedIn: false, userIdMasked: "" },
+    qrSession: null, // { svg, qrcodeKey, status, errorMsg }
+  };
+
+  let renderer = null;
+  let resizeObserver = null;
+  let qrPollTimer = null;
+  const uiListeners = new Set();
+
+  function notifyUI() {
+    for (const fn of uiListeners) {
+      try {
+        fn();
+      } catch {
+        // Keep plugin host resilient.
+      }
+    }
+  }
+
+  function syncToolbarBadge() {
+    if (!ctx.ui || typeof ctx.ui.updateSlot !== "function") return;
+    const on = Boolean(state.config.enabled);
+    ctx.ui.updateSlot("online-danmaku-toolbar", {
+      badge: on ? (state.danmakuCount > 0 ? "ON" : undefined) : "OFF",
+      title: on ? tr("toolbar.on") : tr("toolbar.off"),
+    });
+  }
+
+  function stopQrPolling() {
+    if (qrPollTimer !== null) {
+      clearInterval(qrPollTimer);
+      qrPollTimer = null;
+    }
+  }
+
+  async function loadPrefsAndAuth() {
+    if (ctx.storage && typeof ctx.storage.get === "function") {
+      try {
+        const saved = await ctx.storage.get(STORAGE_KEY);
+        if (saved && typeof saved === "object") {
+          state.config = { ...DEFAULT_DANMAKU_CONFIG, ...saved };
+          engine.setConfig(state.config);
+        }
+      } catch {
+        // Use defaults.
+      }
+    }
+    if (ctx.keychain && typeof ctx.keychain.get === "function") {
+      const cookies = await loadCookiesFromKeychain(ctx.keychain);
+      state.authSummary = summarizeAuthState(cookies);
+    }
+    syncToolbarBadge();
+    notifyUI();
+  }
+
+  async function saveDanmakuConfig() {
+    engine.setConfig(state.config);
+    state.danmakuCount = engine.getTotalCount();
+    if (renderer) renderer.refreshLoop();
+    syncToolbarBadge();
+    if (ctx.storage && typeof ctx.storage.set === "function") {
+      try {
+        await ctx.storage.set(STORAGE_KEY, state.config);
+      } catch {
+        // Ignore storage write error.
+      }
+    }
+    notifyUI();
+  }
+
+  async function loadBilibiliDanmakuByCid(cid) {
+    const cleanCid = String(cid || "").trim();
+    if (!/^\d+$/.test(cleanCid) || !ctx.httpFetch || !ctx.httpFetch.request) {
+      return;
+    }
+    try {
+      const resp = await ctx.httpFetch.request({
+        url: `https://comment.bilibili.com/${cleanCid}.xml`,
+        method: "GET",
+        headers: {
+          Referer: "https://www.bilibili.com/",
+          "User-Agent": DEFAULT_USER_AGENT,
+        },
+      });
+      const xml = resp && (resp.body_text || resp.bodyText || "");
+      const parsed = parseBilibiliXml(xml);
+      engine.setItems(parsed);
+      state.danmakuCount = engine.getTotalCount();
+      if (renderer) renderer.refreshLoop();
+      syncToolbarBadge();
+      if (ctx.ui && ctx.ui.showToast) {
+        ctx.ui.showToast(
+          tr("toast.danmakuFetched", { count: state.danmakuCount }),
+          "success",
+        );
+      }
+      notifyUI();
+    } catch (err) {
+      if (ctx.ui && ctx.ui.showToast) {
+        ctx.ui.showToast(
+          tr("toast.danmakuError", {
+            msg: String((err && err.message) || err),
+          }),
+          "warning",
+        );
+      }
+    }
+  }
+
+  function loadDanmakuXmlText(xmlText) {
+    const parsed = parseBilibiliXml(xmlText);
+    engine.setItems(parsed);
+    state.danmakuCount = engine.getTotalCount();
+    if (renderer) renderer.refreshLoop();
+    syncToolbarBadge();
+    if (ctx.ui && ctx.ui.showToast) {
+      ctx.ui.showToast(
+        tr("toast.danmakuFetched", { count: state.danmakuCount }),
+        "success",
+      );
+    }
+    notifyUI();
+  }
+
+  async function playResolvedTier(tier) {
+    if (!tier || !ctx.mpv || typeof ctx.mpv.openUrl !== "function") return;
+    state.selectedTierId = tier.id;
+    const title = state.resolved ? state.resolved.title : undefined;
+    await ctx.mpv.openUrl(
+      tier.videoUrl,
+      tier.headers || {},
+      tier.audioUrl || undefined,
+      title,
+    );
+    if (ctx.ui && ctx.ui.showToast) {
+      ctx.ui.showToast(
+        tr("toast.resolved", { title: title || "Stream", tier: tier.label }),
+        "success",
+      );
+    }
+    notifyUI();
+  }
+
+  async function resolveAndPlay() {
+    if (state.resolving) return;
+    const check = validateStreamUrl(state.inputUrl);
+    if (!check.ok) {
+      if (ctx.ui && ctx.ui.showToast) {
+        ctx.ui.showToast(tr("toast.invalidUrl"), "warning");
+      }
+      return;
+    }
+
+    state.resolving = true;
+    notifyUI();
+
+    try {
+      let cookieHeader = "";
+      if (check.kind === "bilibili" && ctx.keychain) {
+        const cookies = await loadCookiesFromKeychain(ctx.keychain);
+        cookieHeader = formatCookieHeader(cookies);
+      }
+
+      const args = buildYtDlpArgs(check.url, { cookieHeader });
+      const res = await ctx.subprocess.run("yt-dlp", args, 45000);
+      const exitCode =
+        res && res.exit_code !== undefined ? res.exit_code : res ? res.code : 1;
+      if (exitCode !== 0 || !res.stdout) {
+        throw new Error(
+          (res && res.stderr ? res.stderr.trim().slice(0, 180) : "") ||
+            `yt-dlp exited with code ${exitCode}`,
+        );
+      }
+
+      const resolved = parseYtDlpJson(res.stdout, check.url);
+      if (resolved.sourceKind === "bilibili" && !resolved.cid && resolved.bvid && ctx.httpFetch) {
+        try {
+          resolved.cid = await fetchBilibiliCid(
+            ctx.httpFetch,
+            resolved.bvid,
+            resolved.page,
+            cookieHeader,
+          );
+        } catch {
+          // Non-fatal: user can still play video without auto danmaku.
+        }
+      }
+
+      state.resolved = resolved;
+      if (resolved.cid) state.cidInput = resolved.cid;
+
+      const tier = selectQualityTier(resolved, state.selectedTierId);
+      if (!tier) {
+        throw new Error("No playable stream formats returned");
+      }
+
+      await playResolvedTier(tier);
+      if (resolved.cid) {
+        void loadBilibiliDanmakuByCid(resolved.cid);
+      }
+    } catch (err) {
+      if (ctx.ui && ctx.ui.showToast) {
+        ctx.ui.showToast(
+          tr("toast.resolveError", {
+            msg: String((err && err.message) || err),
+          }),
+          "error",
+        );
+      }
+    } finally {
+      state.resolving = false;
+      notifyUI();
+    }
+  }
+
+  async function startQrLogin() {
+    if (!ctx.httpFetch || !ctx.keychain) return;
+    stopQrPolling();
+    try {
+      const qr = await generateBilibiliQr(ctx.httpFetch);
+      state.qrSession = {
+        qrcodeKey: qr.qrcodeKey,
+        svg: renderQrSvg(qr.url, { sizePx: 168 }),
+        status: "waiting",
+        errorMsg: "",
+      };
+      notifyUI();
+
+      qrPollTimer = setInterval(async () => {
+        if (!state.qrSession) {
+          stopQrPolling();
+          return;
+        }
+        try {
+          const result = await pollBilibiliQr(
+            ctx.httpFetch,
+            state.qrSession.qrcodeKey,
+          );
+          if (!state.qrSession) return;
+          state.qrSession.status = result.status;
+
+          if (result.status === "confirmed" && result.cookies) {
+            stopQrPolling();
+            state.authSummary = await saveCookiesToKeychain(
+              ctx.keychain,
+              result.cookies,
+            );
+            state.qrSession = null;
+            if (ctx.ui && ctx.ui.showToast) {
+              ctx.ui.showToast(tr("qr.confirmed"), "success");
+            }
+          } else if (result.status === "expired" || result.status === "error") {
+            stopQrPolling();
+            state.qrSession.errorMsg = result.message || "";
+          }
+          notifyUI();
+        } catch (err) {
+          stopQrPolling();
+          if (state.qrSession) {
+            state.qrSession.status = "error";
+            state.qrSession.errorMsg = String((err && err.message) || err);
+          }
+          notifyUI();
+        }
+      }, 2500);
+    } catch (err) {
+      state.qrSession = {
+        qrcodeKey: "",
+        svg: "",
+        status: "error",
+        errorMsg: String((err && err.message) || err),
+      };
+      notifyUI();
+    }
+  }
+
+  async function logoutBilibili() {
+    stopQrPolling();
+    state.qrSession = null;
+    if (ctx.keychain && typeof ctx.keychain.delete === "function") {
+      await clearCookiesFromKeychain(ctx.keychain);
+    }
+    state.authSummary = { loggedIn: false, userIdMasked: "" };
+    if (ctx.ui && ctx.ui.showToast) {
+      ctx.ui.showToast(tr("toast.loggedOut"), "info");
+    }
+    notifyUI();
+  }
+
+  function renderAuthSection(surface) {
+    const authSection = el("div", { className: "od-section" }, [
+      el("div", { className: "od-head" }, [
+        el("h4", { className: "od-title", textContent: tr("section.account") }),
+        state.authSummary.loggedIn
+          ? el("span", {
+              className: "od-pill",
+              "data-tone": "ok",
+              textContent: tr("status.loggedIn", {
+                uid: state.authSummary.userIdMasked,
+              }),
+            })
+          : null,
+      ]),
+    ]);
+
+    if (surface === "settings") {
+      authSection.appendChild(
+        el("div", { className: "od-muted", textContent: tr("settings.desc") }),
+      );
+    }
+
+    if (state.authSummary.loggedIn) {
+      authSection.appendChild(
+        el("button", {
+          type: "button",
+          className: "od-btn",
+          textContent: tr("btn.logout"),
+          onClick: () => {
+            void logoutBilibili();
+          },
+        }),
+      );
+    } else if (state.qrSession) {
+      const qrBox = el("div", { className: "od-qr-box" });
+      if (state.qrSession.svg) {
+        qrBox.appendChild(
+          el("div", {
+            className: "od-qr-frame",
+            innerHTML: state.qrSession.svg,
+          }),
+        );
+      }
+      const statusText =
+        state.qrSession.status === "scanned"
+          ? tr("qr.scanned")
+          : state.qrSession.status === "expired"
+            ? tr("qr.expired")
+            : state.qrSession.status === "error"
+              ? tr("qr.error", { msg: state.qrSession.errorMsg || "unknown" })
+              : tr("qr.waiting");
+      qrBox.appendChild(
+        el("div", { className: "od-muted", textContent: statusText }),
+      );
+      qrBox.appendChild(
+        el("div", { className: "od-row" }, [
+          el("button", {
+            type: "button",
+            className: "od-btn od-btn-primary",
+            textContent: tr("btn.qrRefresh"),
+            onClick: () => {
+              void startQrLogin();
+            },
+          }),
+          el("button", {
+            type: "button",
+            className: "od-btn",
+            textContent: tr("btn.qrCancel"),
+            onClick: () => {
+              stopQrPolling();
+              state.qrSession = null;
+              notifyUI();
+            },
+          }),
+        ]),
+      );
+      authSection.appendChild(qrBox);
+    } else {
+      authSection.appendChild(
+        el("div", { className: "od-muted", textContent: tr("status.loggedOut") }),
+      );
+      authSection.appendChild(
+        el("button", {
+          type: "button",
+          className: "od-btn od-btn-primary",
+          textContent: tr("btn.qrStart"),
+          onClick: () => {
+            void startQrLogin();
+          },
+        }),
+      );
+    }
+
+    return authSection;
+  }
+
+  function renderInspector(container) {
+    const root = el("div", { className: "od-root", "data-surface": "inspector" });
+
+    // 1. Online Stream Resolver
+    const urlInput = el("input", {
+      type: "text",
+      className: "od-input od-input-mono",
+      placeholder: tr("field.urlPlaceholder"),
+      value: state.inputUrl,
+      onInput: (e) => {
+        state.inputUrl = e.target.value;
+      },
+    });
+    urlInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        void resolveAndPlay();
+      }
+    });
+
+    const streamSection = el("div", { className: "od-section" }, [
+      el("h4", { className: "od-title", textContent: tr("section.stream") }),
+      el("label", { className: "od-field" }, [
+        el("span", { className: "od-label", textContent: tr("field.url") }),
+        urlInput,
+      ]),
+      el("button", {
+        type: "button",
+        className: "od-btn od-btn-primary",
+        disabled: state.resolving ? "disabled" : null,
+        textContent: state.resolving ? tr("btn.resolving") : tr("btn.resolve"),
+        onClick: () => {
+          void resolveAndPlay();
+        },
+      }),
+    ]);
+
+    if (state.resolved && state.resolved.tiers.length > 0) {
+      streamSection.appendChild(
+        el("div", { className: "od-muted", textContent: state.resolved.title }),
+      );
+      const tierWrap = el("div", { className: "od-tiers" });
+      for (const tier of state.resolved.tiers) {
+        tierWrap.appendChild(
+          el("button", {
+            type: "button",
+            className: "od-tier-btn",
+            "data-active": state.selectedTierId === tier.id ? "true" : "false",
+            textContent: tier.label,
+            onClick: () => {
+              void playResolvedTier(tier);
+            },
+          }),
+        );
+      }
+      streamSection.appendChild(tierWrap);
+    }
+    root.appendChild(streamSection);
+
+    // 2. Danmaku Overlay Controls
+    const fileInput = el("input", {
+      type: "file",
+      accept: ".xml,text/xml,application/xml",
+      style: "display:none",
+    });
+    fileInput.addEventListener("change", (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === "string") {
+          loadDanmakuXmlText(reader.result);
+        }
+      };
+      reader.readAsText(file);
+    });
+
+    const cidInput = el("input", {
+      type: "text",
+      className: "od-input od-input-mono",
+      placeholder: "123456789",
+      value: state.cidInput,
+      onInput: (e) => {
+        state.cidInput = e.target.value;
+      },
+    });
+
+    const areaSeg = el("div", { className: "od-seg" });
+    for (const ratio of AREA_OPTIONS) {
+      areaSeg.appendChild(
+        el("button", {
+          type: "button",
+          className: "od-seg-btn",
+          "data-active": Math.abs(state.config.areaRatio - ratio) < 0.01 ? "true" : "false",
+          textContent: `${Math.round(ratio * 100)}%`,
+          onClick: () => {
+            state.config.areaRatio = ratio;
+            void saveDanmakuConfig();
+          },
+        }),
+      );
+    }
+
+    const danmakuSection = el("div", { className: "od-section" }, [
+      el("div", { className: "od-head" }, [
+        el("h4", { className: "od-title", textContent: tr("section.danmaku") }),
+        el("span", {
+          className: "od-pill",
+          textContent:
+            state.danmakuCount > 0
+              ? tr("status.loadedCount", { count: state.danmakuCount })
+              : tr("status.noDanmaku"),
+        }),
+      ]),
+      el("label", { className: "od-check" }, [
+        el("input", {
+          type: "checkbox",
+          checked: state.config.enabled,
+          onChange: (e) => {
+            state.config.enabled = Boolean(e.target.checked);
+            void saveDanmakuConfig();
+          },
+        }),
+        el("span", { textContent: tr("field.enabled") }),
+      ]),
+      el("div", { className: "od-row" }, [
+        cidInput,
+        el("button", {
+          type: "button",
+          className: "od-btn",
+          textContent: tr("btn.fetchDanmaku"),
+          onClick: () => {
+            void loadBilibiliDanmakuByCid(state.cidInput);
+          },
+        }),
+      ]),
+      el("div", { className: "od-row" }, [
+        fileInput,
+        el("button", {
+          type: "button",
+          className: "od-btn",
+          textContent: tr("btn.loadXml"),
+          onClick: () => fileInput.click(),
+        }),
+        el("button", {
+          type: "button",
+          className: "od-btn",
+          textContent: tr("btn.clearDanmaku"),
+          onClick: () => {
+            engine.setItems([]);
+            state.danmakuCount = 0;
+            if (renderer) renderer.clearCanvas();
+            syncToolbarBadge();
+            notifyUI();
+          },
+        }),
+      ]),
+      el("label", { className: "od-field" }, [
+        el("div", { className: "od-row-between" }, [
+          el("span", { className: "od-label", textContent: tr("field.opacity") }),
+          el("span", {
+            className: "od-tnum",
+            textContent: `${Math.round(state.config.opacity * 100)}%`,
+          }),
+        ]),
+        el("input", {
+          type: "range",
+          className: "od-slider",
+          min: "0.15",
+          max: "1",
+          step: "0.05",
+          value: String(state.config.opacity),
+          onChange: (e) => {
+            state.config.opacity = Number(e.target.value);
+            void saveDanmakuConfig();
+          },
+        }),
+      ]),
+      el("label", { className: "od-field" }, [
+        el("div", { className: "od-row-between" }, [
+          el("span", { className: "od-label", textContent: tr("field.fontSize") }),
+          el("span", {
+            className: "od-tnum",
+            textContent: `${state.config.fontSize}px`,
+          }),
+        ]),
+        el("input", {
+          type: "range",
+          className: "od-slider",
+          min: "14",
+          max: "40",
+          step: "1",
+          value: String(state.config.fontSize),
+          onChange: (e) => {
+            state.config.fontSize = Number(e.target.value);
+            void saveDanmakuConfig();
+          },
+        }),
+      ]),
+      el("label", { className: "od-field" }, [
+        el("div", { className: "od-row-between" }, [
+          el("span", { className: "od-label", textContent: tr("field.speed") }),
+          el("span", {
+            className: "od-tnum",
+            textContent: `${Number(state.config.speed).toFixed(1)}x`,
+          }),
+        ]),
+        el("input", {
+          type: "range",
+          className: "od-slider",
+          min: "0.5",
+          max: "2.0",
+          step: "0.1",
+          value: String(state.config.speed),
+          onChange: (e) => {
+            state.config.speed = Number(e.target.value);
+            void saveDanmakuConfig();
+          },
+        }),
+      ]),
+      el("div", { className: "od-field" }, [
+        el("span", { className: "od-label", textContent: tr("field.area") }),
+        areaSeg,
+      ]),
+      el("label", { className: "od-field" }, [
+        el("div", { className: "od-row-between" }, [
+          el("span", { className: "od-label", textContent: tr("field.density") }),
+          el("span", {
+            className: "od-tnum",
+            textContent: String(state.config.maxDensity),
+          }),
+        ]),
+        el("input", {
+          type: "range",
+          className: "od-slider",
+          min: "10",
+          max: "180",
+          step: "10",
+          value: String(state.config.maxDensity),
+          onChange: (e) => {
+            state.config.maxDensity = Number(e.target.value);
+            void saveDanmakuConfig();
+          },
+        }),
+      ]),
+      el("label", { className: "od-field" }, [
+        el("span", { className: "od-label", textContent: tr("field.blocklist") }),
+        el("textarea", {
+          className: "od-textarea",
+          placeholder: tr("field.blocklistPlaceholder"),
+          value: state.config.blocklistText,
+          onChange: (e) => {
+            state.config.blocklistText = e.target.value;
+            void saveDanmakuConfig();
+          },
+        }),
+      ]),
+    ]);
+    root.appendChild(danmakuSection);
+
+    // 3. Bilibili QR Account section
+    root.appendChild(renderAuthSection("inspector"));
+
+    container.textContent = "";
+    container.appendChild(root);
+  }
+
+  function renderSettings(container, theme) {
+    const root = el(
+      "div",
+      {
+        className: "od-root",
+        "data-surface": "settings",
+        "data-theme": theme || "dark",
+      },
+      [renderAuthSection("settings")],
+    );
+    container.textContent = "";
+    container.appendChild(root);
+  }
+
+  // Subscribe to mpv telemetry for instant danmaku sync & pause zero-CPU halt.
+  const unsubTelemetry =
+    ctx.mpv && typeof ctx.mpv.subscribeTelemetry === "function"
+      ? ctx.mpv.subscribeTelemetry((raw) => {
+          if (!renderer || !raw || typeof raw !== "object") return;
+          const timePos =
+            raw.time_pos !== undefined ? Number(raw.time_pos) : Number(raw.timePos);
+          const paused = Boolean(raw.pause !== undefined ? raw.pause : raw.paused);
+          const rate = Number(raw.speed !== undefined ? raw.speed : raw.rate) || 1.0;
+          renderer.syncPlayback({
+            timePos: Number.isFinite(timePos) ? timePos : 0,
+            paused,
+            rate,
+          });
+        })
+      : null;
+
+  // Register all 5 slots.
+  ctx.ui.registerSlot("hud-overlay", {
+    id: "online-danmaku-overlay",
+    title: tr("title"),
+    order: 10,
+    mount(container) {
+      const host = el("div", { className: "od-canvas-host" });
+      const canvas = el("canvas", { className: "od-canvas" });
+      host.appendChild(canvas);
+      container.textContent = "";
+      container.appendChild(host);
+
+      renderer = new DanmakuCanvasRenderer(canvas, engine);
+      const syncSize = () => {
+        const rect = host.getBoundingClientRect
+          ? host.getBoundingClientRect()
+          : { width: 1280, height: 720 };
+        const dpr =
+          typeof window !== "undefined" && window.devicePixelRatio
+            ? window.devicePixelRatio
+            : 1;
+        renderer.resize(rect.width || 1280, rect.height || 720, dpr);
+      };
+      syncSize();
+
+      if (typeof ResizeObserver === "function") {
+        resizeObserver = new ResizeObserver(syncSize);
+        resizeObserver.observe(host);
+      }
+
+      if (ctx.mpv && typeof ctx.mpv.getCachedTelemetry === "function") {
+        const cur = ctx.mpv.getCachedTelemetry();
+        if (cur) {
+          renderer.syncPlayback({
+            timePos: Number(cur.time_pos || 0),
+            paused: Boolean(cur.pause !== undefined ? cur.pause : true),
+            rate: Number(cur.speed || 1.0),
+          });
+        }
+      }
+
+      return () => {
+        if (resizeObserver) {
+          resizeObserver.disconnect();
+          resizeObserver = null;
+        }
+        if (renderer) {
+          renderer.destroy();
+          renderer = null;
+        }
+        container.textContent = "";
+      };
+    },
+  });
+
+  ctx.ui.registerSlot("inspector-tab", {
+    id: "online-danmaku-inspector",
+    title: tr("title"),
+    titleKey: "title",
+    icon: "message-square",
+    order: 30,
+    mount(container, api) {
+      let disposed = false;
+      const paint = () => {
+        if (!disposed) renderInspector(container);
+      };
+      uiListeners.add(paint);
+      const unsubUpdate =
+        api && typeof api.onUpdate === "function" ? api.onUpdate(paint) : null;
+      paint();
+      return () => {
+        disposed = true;
+        uiListeners.delete(paint);
+        if (typeof unsubUpdate === "function") unsubUpdate();
+        container.textContent = "";
+      };
+    },
+  });
+
+  ctx.ui.registerSlot("empty-state-action", {
+    id: "online-danmaku-empty",
+    title: tr("title"),
+    titleKey: "title",
+    description: tr("empty.desc"),
+    descriptionKey: "empty.desc",
+    icon: "globe",
+    order: 30,
+    onClick() {
+      if (ctx.ui && typeof ctx.ui.openDrawerTab === "function") {
+        ctx.ui.openDrawerTab("online-danmaku-inspector");
+      }
+    },
+  });
+
+  ctx.ui.registerSlot("toolbar-action", {
+    id: "online-danmaku-toolbar",
+    title: tr("toolbar.tooltip"),
+    titleKey: "toolbar.tooltip",
+    icon: "message-square",
+    order: 30,
+    onClick() {
+      state.config.enabled = !state.config.enabled;
+      void saveDanmakuConfig();
+      if (ctx.ui && ctx.ui.showToast) {
+        ctx.ui.showToast(
+          state.config.enabled ? tr("toolbar.on") : tr("toolbar.off"),
+          "info",
+        );
+      }
+    },
+  });
+
+  ctx.ui.registerSlot("settings-tab", {
+    id: "online-danmaku-settings",
+    title: tr("title"),
+    titleKey: "title",
+    icon: "message-square",
+    order: 30,
+    mount(container, api) {
+      let disposed = false;
+      const paint = () => {
+        if (disposed) return;
+        const theme =
+          api && typeof api.getTheme === "function" ? api.getTheme() : ctx.theme;
+        renderSettings(container, theme);
+      };
+      uiListeners.add(paint);
+      const unsubUpdate =
+        api && typeof api.onUpdate === "function" ? api.onUpdate(paint) : null;
+      paint();
+      return () => {
+        disposed = true;
+        uiListeners.delete(paint);
+        if (typeof unsubUpdate === "function") unsubUpdate();
+        container.textContent = "";
+      };
+    },
+  });
+
+  const unsubLocale =
+    typeof ctx.onLocaleChange === "function"
+      ? ctx.onLocaleChange(() => {
+          syncToolbarBadge();
+          notifyUI();
+        })
+      : null;
+
+  void loadPrefsAndAuth();
+
+  return () => {
+    stopQrPolling();
+    uiListeners.clear();
+    if (typeof unsubTelemetry === "function") unsubTelemetry();
+    if (typeof unsubLocale === "function") unsubLocale();
+    if (resizeObserver) {
+      resizeObserver.disconnect();
+      resizeObserver = null;
+    }
+    if (renderer) {
+      renderer.destroy();
+      renderer = null;
+    }
+    removeStyle();
+  };
+}

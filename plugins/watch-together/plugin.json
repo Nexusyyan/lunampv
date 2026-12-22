@@ -1,0 +1,25 @@
+{
+  "id": "watch-together",
+  "name": "Watch Together",
+  "version": "0.1.0",
+  "description": "Synchronized watch rooms with drift-compensated playback, zero-copy local HTTP Range streaming, chat, and floating HUD reactions.",
+  "author": "LunaMPV",
+  "apiVersion": "1.0",
+  "entry": "index.js",
+  "slots": [
+    "inspector-tab",
+    "empty-state-action",
+    "hud-overlay",
+    "settings-tab"
+  ],
+  "capabilities": [
+    "mpv",
+    "ws",
+    "http-range-share",
+    "storage"
+  ],
+  "locales": {
+    "en": "locales/en.json",
+    "zh-CN": "locales/zh-CN.json"
+  }
+}
