@@ -1,0 +1,337 @@
+@import "tailwindcss";
+@import "./design-tokens.css";
+
+:root {
+  color-scheme: light dark;
+  --luna-canvas: var(--color-light-canvas);
+  --luna-surface: var(--color-light-surface);
+  --luna-surface-subtle: var(--color-light-surface-subtle);
+  --luna-surface-hover: var(--color-light-surface-hover);
+  --luna-border: var(--color-light-border);
+  --luna-border-strong: var(--color-light-border-strong);
+  --luna-text-primary: var(--color-light-text-primary);
+  --luna-text-secondary: var(--color-light-text-secondary);
+  --luna-text-muted: var(--color-light-text-muted);
+  --luna-accent: var(--color-light-accent);
+  --luna-accent-hover: var(--color-light-accent-hover);
+  --luna-on-accent: var(--color-light-on-accent);
+  --luna-success: var(--color-light-success);
+  --luna-warning: var(--color-light-warning);
+  --luna-danger: var(--color-light-danger);
+  --luna-popover-shadow: 0 12px 32px rgba(15, 23, 42, 0.1);
+  --luna-scrollbar-thumb: rgba(71, 85, 105, 0.35);
+  --luna-scrollbar-track: transparent;
+
+  --motion-fast: 140ms;
+  --motion-standard: 200ms;
+  --motion-hud-fade: 220ms;
+  --motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
+
+  accent-color: var(--luna-accent);
+  scrollbar-color: var(--luna-scrollbar-thumb) var(--luna-scrollbar-track);
+}
+
+:root[data-theme="dark"],
+:root.dark {
+  color-scheme: dark;
+  --luna-canvas: var(--color-dark-canvas);
+  --luna-surface: var(--color-dark-surface);
+  --luna-surface-subtle: var(--color-dark-surface-elevated);
+  --luna-surface-hover: var(--color-dark-surface-hover);
+  --luna-border: var(--color-dark-border);
+  --luna-border-strong: var(--color-dark-border-strong);
+  --luna-text-primary: var(--color-dark-text-primary);
+  --luna-text-secondary: var(--color-dark-text-secondary);
+  --luna-text-muted: var(--color-dark-text-muted);
+  --luna-accent: var(--color-dark-accent);
+  --luna-accent-hover: var(--color-dark-accent-hover);
+  --luna-on-accent: var(--color-dark-on-accent);
+  --luna-success: var(--color-dark-success);
+  --luna-warning: var(--color-dark-warning);
+  --luna-danger: var(--color-dark-danger);
+  --luna-popover-shadow: 0 16px 40px rgba(0, 0, 0, 0.36);
+  --luna-scrollbar-thumb: rgba(148, 163, 184, 0.32);
+  --luna-scrollbar-track: transparent;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  font-family: var(--font-body);
+  font-size: var(--text-body);
+  line-height: var(--leading-body);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  user-select: none;
+}
+
+html[data-stage="cinema"],
+html[data-stage="cinema"] body,
+html[data-stage="cinema"] #root {
+  background: transparent;
+}
+
+.luna-desktop-shell {
+  background-color: var(--luna-canvas);
+  color: var(--luna-text-primary);
+}
+
+.luna-surface {
+  background-color: var(--luna-surface);
+  color: var(--luna-text-primary);
+  border: 1px solid var(--luna-border);
+}
+
+.luna-surface-subtle {
+  background-color: var(--luna-surface-subtle);
+  color: var(--luna-text-primary);
+}
+
+/* Cinema Playback Stage always enforces dark color-scheme per Silver Nocturne */
+.luna-cinema-context {
+  color-scheme: only dark;
+  color: var(--color-cinema-text-primary);
+  accent-color: var(--color-dark-accent);
+}
+
+.luna-cinema-hud {
+  background-color: var(--color-cinema-hud-bg);
+  border: 1px solid var(--color-cinema-hairline);
+  box-shadow:
+    inset 0 1px 0 var(--color-cinema-specular),
+    0 18px 48px rgba(0, 0, 0, 0.46);
+  border-radius: var(--radius-hud);
+}
+
+.luna-cinema-hud-blur {
+  backdrop-filter: blur(26px) saturate(165%);
+  -webkit-backdrop-filter: blur(26px) saturate(165%);
+}
+
+.luna-cinema-hud-win {
+  background-color: var(--color-cinema-hud-bg-win);
+}
+
+.luna-cinema-hud-native {
+  background-color: rgba(15, 20, 31, 0.34);
+}
+
+.luna-cinema-hud-opaque {
+  background-color: rgba(13, 17, 27, 0.94);
+}
+
+.luna-cinema-drawer {
+  background-color: var(--color-cinema-drawer-bg);
+  border: 1px solid var(--color-cinema-hairline);
+  box-shadow:
+    inset 0 1px 0 var(--color-cinema-specular),
+    0 18px 48px rgba(0, 0, 0, 0.48);
+  border-radius: var(--radius-drawer);
+}
+
+.luna-cinema-drawer-blur {
+  backdrop-filter: blur(26px) saturate(165%);
+  -webkit-backdrop-filter: blur(26px) saturate(165%);
+}
+
+.luna-cinema-popover {
+  background-color: rgba(15, 20, 31, 0.92);
+  border: 1px solid var(--color-cinema-hairline);
+  box-shadow:
+    inset 0 1px 0 var(--color-cinema-specular),
+    0 16px 40px rgba(0, 0, 0, 0.5);
+  border-radius: var(--radius-lg);
+}
+
+.luna-tabular {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+.luna-telemetry {
+  font-family: var(--font-telemetry);
+  font-size: var(--text-telemetry);
+  font-weight: var(--font-weight-telemetry);
+  line-height: var(--leading-telemetry);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+.luna-hud-transition {
+  transition-property: opacity, transform;
+  transition-duration: var(--motion-hud-fade);
+  transition-timing-function: var(--motion-ease);
+}
+
+.luna-drawer-transition {
+  transition-property: opacity, transform;
+  transition-duration: var(--motion-standard);
+  transition-timing-function: var(--motion-ease);
+}
+
+@keyframes luna-drawer-slide-in {
+  from {
+    transform: translate3d(12px, 0, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.luna-drawer-enter {
+  opacity: 1;
+  animation: luna-drawer-slide-in var(--motion-standard) var(--motion-ease) both;
+}
+
+.luna-fast-transition {
+  transition-property: opacity, transform;
+  transition-duration: var(--motion-fast);
+  transition-timing-function: var(--motion-ease);
+}
+
+/* Native dialog rules per Modern Web Guidance */
+dialog.luna-dialog {
+  padding: 0;
+  border: 1px solid var(--luna-border);
+  border-radius: var(--radius-lg);
+  background-color: var(--luna-surface);
+  color: var(--luna-text-primary);
+  box-shadow: var(--luna-popover-shadow);
+  max-width: min(920px, calc(100vw - 32px));
+  max-height: min(680px, calc(100vh - 32px));
+  width: 100%;
+  height: 100%;
+  margin: auto;
+  overflow: hidden;
+}
+
+dialog.luna-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+dialog.luna-dialog:focus {
+  outline: none;
+}
+
+dialog.luna-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.luna-dialog::backdrop {
+  background-color: rgba(6, 10, 18, 0.54);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Custom slim range inputs for seekbar and sliders */
+input[type="range"].luna-range {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type="range"].luna-range:focus-visible {
+  outline: 2px solid var(--color-dark-accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+input[type="range"].luna-range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: transparent;
+}
+
+input[type="range"].luna-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  margin-top: -4px;
+  border-radius: 999px;
+  background: #f8fafc;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+
+input[type="range"].luna-range::-moz-range-track {
+  height: 4px;
+  border-radius: 999px;
+  background: transparent;
+}
+
+input[type="range"].luna-range::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border: none;
+  border-radius: 999px;
+  background: #f8fafc;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+
+/* Legacy scrollbar fallback for older WebKit without scrollbar-color */
+@supports not (scrollbar-color: auto) {
+  .luna-scroll {
+    scrollbar-width: auto;
+  }
+
+  .luna-scroll::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  .luna-scroll::-webkit-scrollbar-thumb {
+    background: var(--luna-scrollbar-thumb);
+    border-radius: 999px;
+  }
+
+  .luna-scroll::-webkit-scrollbar-track {
+    background: var(--luna-scrollbar-track);
+  }
+}
+
+.luna-scroll {
+  scrollbar-width: thin;
+}
+
+/* Reusable plugin styling helpers inheriting Silver Nocturne tokens */
+.luna-plugin-root {
+  color: inherit;
+  font-family: var(--font-body);
+  font-size: var(--text-body);
+  user-select: text;
+}
+
+.luna-plugin-root button,
+.luna-plugin-root input,
+.luna-plugin-root textarea,
+.luna-plugin-root select {
+  font-family: inherit;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .luna-hud-transition,
+  .luna-drawer-transition,
+  .luna-fast-transition {
+    transition-duration: 0.01ms !important;
+  }
+
+  .luna-drawer-enter {
+    animation: none !important;
+  }
+}

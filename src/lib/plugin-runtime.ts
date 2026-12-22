@@ -1,0 +1,602 @@
+import { EMPTY_TELEMETRY, ipc } from "./ipc";
+import { translateKey } from "./i18n";
+import type {
+  Locale,
+  MpvTelemetry,
+  PluginRecord,
+  PluginSlotType,
+  PluginWsClosedEvent,
+  PluginWsMessageEvent,
+  ResolvedTheme,
+} from "../types/ipc";
+import type {
+  LunaPluginContext,
+  PluginModuleExports,
+  PluginSlotDescriptor,
+  PluginTrayStatus,
+  RegisteredPluginSlot,
+  ToastTone,
+} from "../types/plugin";
+
+export interface PluginRuntimeHostCallbacks {
+  onShowToast: (message: string, tone: ToastTone) => void;
+  onOpenDrawerTab: (slotId: string) => void;
+  onCloseDrawer: () => void;
+  onMediaOpened?: () => void;
+}
+
+interface LoadedPluginHandle {
+  record: PluginRecord;
+  cleanup: (() => void) | null;
+  blobUrls: string[];
+  slotIds: Set<string>;
+  wsConnections: Set<string>;
+}
+
+const RELATIVE_SPECIFIER_RE =
+  /((?:import|export)\s+(?:[\s\S]*?\s+from\s+)?|import\s*\(\s*)(["'])(\.\.?\/[^"']+)\2/g;
+
+export function resolveRelativeModulePath(fromPath: string, specifier: string): string {
+  const cleanFrom = fromPath.replace(/\\/g, "/");
+  const baseParts = cleanFrom.split("/").slice(0, -1);
+  const specParts = specifier.replace(/\\/g, "/").split("/");
+  const stack = [...baseParts];
+  for (const part of specParts) {
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      stack.pop();
+    } else {
+      stack.push(part);
+    }
+  }
+  return stack.join("/");
+}
+
+function encodeBase64Utf8(source: string): string {
+  if (typeof Buffer !== "undefined") {
+    return Buffer.from(source, "utf8").toString("base64");
+  }
+  const bytes = new TextEncoder().encode(source);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+function isNodeTestEnvironment(): boolean {
+  return (
+    typeof process !== "undefined" &&
+    Boolean(process.env?.VITEST || process.env?.NODE_ENV === "test")
+  );
+}
+
+export async function importPluginModuleGraph(
+  moduleSources: Record<string, string>,
+  entry: string
+): Promise<{ exports: PluginModuleExports; blobUrls: string[] }> {
+  const normalizedSources: Record<string, string> = {};
+  for (const [key, val] of Object.entries(moduleSources)) {
+    normalizedSources[key.replace(/\\/g, "/").replace(/^\.\//, "")] = val;
+  }
+  const entryKey = entry.replace(/\\/g, "/").replace(/^\.\//, "");
+  if (!(entryKey in normalizedSources)) {
+    throw new Error(`Plugin entry module "${entryKey}" not found in module_sources`);
+  }
+
+  const useBlob =
+    !isNodeTestEnvironment() &&
+    typeof Blob !== "undefined" &&
+    typeof URL !== "undefined" &&
+    typeof URL.createObjectURL === "function";
+
+  const resolvedUrlCache = new Map<string, string>();
+  const visiting = new Set<string>();
+  const blobUrls: string[] = [];
+
+  const buildModuleUrl = (relPath: string): string => {
+    const cached = resolvedUrlCache.get(relPath);
+    if (cached) return cached;
+    if (visiting.has(relPath)) {
+      throw new Error(`Circular plugin ES module import detected: ${relPath}`);
+    }
+    const raw = normalizedSources[relPath];
+    if (raw === undefined) {
+      throw new Error(`Missing plugin module "${relPath}"`);
+    }
+    visiting.add(relPath);
+    const rewritten = raw.replace(
+      RELATIVE_SPECIFIER_RE,
+      (full, prefix: string, quote: string, spec: string) => {
+        const target = resolveRelativeModulePath(relPath, spec);
+        if (!(target in normalizedSources)) {
+          return full;
+        }
+        const targetUrl = buildModuleUrl(target);
+        return `${prefix}${quote}${targetUrl}${quote}`;
+      }
+    );
+    visiting.delete(relPath);
+
+    let url: string;
+    if (useBlob) {
+      const blob = new Blob([rewritten], { type: "text/javascript;charset=utf-8" });
+      url = URL.createObjectURL(blob);
+      blobUrls.push(url);
+    } else {
+      url = `data:text/javascript;base64,${encodeBase64Utf8(rewritten)}`;
+    }
+    resolvedUrlCache.set(relPath, url);
+    return url;
+  };
+
+  const entryUrl = buildModuleUrl(entryKey);
+  const mod = (await import(/* @vite-ignore */ entryUrl)) as PluginModuleExports;
+  return { exports: mod, blobUrls };
+}
+
+export class PluginRuntime {
+  private locale: Locale = "en";
+  private theme: ResolvedTheme = "dark";
+  private telemetry: MpvTelemetry = { ...EMPTY_TELEMETRY };
+  private callbacks: PluginRuntimeHostCallbacks;
+
+  private loaded = new Map<string, LoadedPluginHandle>();
+  private slots = new Map<string, RegisteredPluginSlot>();
+  private trayStatuses = new Map<string, PluginTrayStatus>();
+  private errors = new Map<string, string>();
+
+  private localeListeners = new Set<(locale: Locale) => void>();
+  private themeListeners = new Set<(theme: ResolvedTheme) => void>();
+  private telemetryListeners = new Set<(telemetry: MpvTelemetry) => void>();
+  private stateListeners = new Set<() => void>();
+
+  private wsMessageHandlers = new Map<string, Set<(payload: string) => void>>();
+  private wsCloseHandlers = new Map<string, Set<(reason: string) => void>>();
+  private wsCounter = 0;
+
+  constructor(callbacks: PluginRuntimeHostCallbacks) {
+    this.callbacks = callbacks;
+  }
+
+  public updateCallbacks(callbacks: PluginRuntimeHostCallbacks): void {
+    this.callbacks = callbacks;
+  }
+
+  public subscribe(listener: () => void): () => void {
+    this.stateListeners.add(listener);
+    return () => {
+      this.stateListeners.delete(listener);
+    };
+  }
+
+  private notifyState(): void {
+    for (const listener of this.stateListeners) {
+      try {
+        listener();
+      } catch {
+        // Keep runtime resilient to UI listener errors
+      }
+    }
+  }
+
+  public setLocale(next: Locale): void {
+    if (this.locale === next) return;
+    this.locale = next;
+    for (const cb of this.localeListeners) {
+      try {
+        cb(next);
+      } catch {
+        // Isolate plugin locale callback failures
+      }
+    }
+    this.notifyState();
+  }
+
+  public setTheme(next: ResolvedTheme): void {
+    if (this.theme === next) return;
+    this.theme = next;
+    for (const cb of this.themeListeners) {
+      try {
+        cb(next);
+      } catch {
+        // Isolate plugin theme callback failures
+      }
+    }
+    this.notifyState();
+  }
+
+  public publishTelemetry(next: MpvTelemetry): void {
+    this.telemetry = next;
+    for (const cb of this.telemetryListeners) {
+      try {
+        cb(next);
+      } catch {
+        // Isolate plugin telemetry listener failures
+      }
+    }
+  }
+
+  public handleWsMessage(event: PluginWsMessageEvent): void {
+    const key = `${event.plugin_id}:${event.conn_id}`;
+    const handlers = this.wsMessageHandlers.get(key);
+    if (!handlers) return;
+    const text = event.data ?? event.payload ?? "";
+    for (const cb of handlers) {
+      try {
+        cb(text);
+      } catch {
+        // Isolate plugin WS callback failures
+      }
+    }
+  }
+
+  public handleWsClosed(event: PluginWsClosedEvent): void {
+    const key = `${event.plugin_id}:${event.conn_id}`;
+    const handlers = this.wsCloseHandlers.get(key);
+    if (handlers) {
+      for (const cb of handlers) {
+        try {
+          cb(event.reason || "closed");
+        } catch {
+          // Isolate plugin WS callback failures
+        }
+      }
+    }
+    this.wsMessageHandlers.delete(key);
+    this.wsCloseHandlers.delete(key);
+    const handle = this.loaded.get(event.plugin_id);
+    handle?.wsConnections.delete(event.conn_id);
+  }
+
+  public getSlots(slotType: PluginSlotType): RegisteredPluginSlot[] {
+    const out: RegisteredPluginSlot[] = [];
+    for (const slot of this.slots.values()) {
+      if (slot.slotType === slotType) {
+        out.push(slot);
+      }
+    }
+    out.sort((a, b) => (a.order ?? 100) - (b.order ?? 100) || a.id.localeCompare(b.id));
+    return out;
+  }
+
+  public getSlotById(slotId: string): RegisteredPluginSlot | undefined {
+    return this.slots.get(slotId);
+  }
+
+  public getActiveTrayStatus(): string | null {
+    const items = Array.from(this.trayStatuses.values()).filter((s) => s.text.trim().length > 0);
+    if (items.length === 0) return null;
+    return items.map((s) => s.text).join(" | ");
+  }
+
+  public getPluginError(pluginId: string): string | undefined {
+    return this.errors.get(pluginId);
+  }
+
+  public isLoaded(pluginId: string): boolean {
+    return this.loaded.has(pluginId);
+  }
+
+  public async syncPlugins(plugins: PluginRecord[]): Promise<void> {
+    const enabledIds = new Set(plugins.filter((p) => p.enabled).map((p) => p.id));
+
+    // Unload plugins that were disabled or removed
+    for (const id of Array.from(this.loaded.keys())) {
+      if (!enabledIds.has(id)) {
+        this.unloadPlugin(id);
+      }
+    }
+
+    // Load newly enabled plugins
+    for (const record of plugins) {
+      if (!record.enabled) continue;
+      if (this.loaded.has(record.id)) continue;
+      await this.loadPlugin(record);
+    }
+
+    this.notifyState();
+  }
+
+  public async loadPlugin(record: PluginRecord): Promise<void> {
+    this.errors.delete(record.id);
+    const sources = record.module_sources;
+    if (!sources || Object.keys(sources).length === 0) {
+      this.errors.set(record.id, `No JavaScript source bundled for plugin "${record.id}"`);
+      this.notifyState();
+      return;
+    }
+
+    const slotIds = new Set<string>();
+    const wsConnections = new Set<string>();
+    const pluginLocales = record.locales ?? {};
+
+    const translate = (key: string, vars?: Record<string, string | number>): string => {
+      return translateKey(this.locale, key, vars, pluginLocales);
+    };
+
+    const ctx = this.createFrozenContext(record, translate, slotIds, wsConnections);
+
+    let blobUrls: string[] = [];
+    try {
+      const loadedMod = await importPluginModuleGraph(sources, record.entry || "index.js");
+      blobUrls = loadedMod.blobUrls;
+      const activateFn = loadedMod.exports.activate ?? loadedMod.exports.default;
+      if (typeof activateFn !== "function") {
+        throw new Error(`Plugin "${record.id}" must export an activate(ctx) function`);
+      }
+      const maybeCleanup = await activateFn(ctx);
+      this.loaded.set(record.id, {
+        record,
+        cleanup: typeof maybeCleanup === "function" ? maybeCleanup : null,
+        blobUrls,
+        slotIds,
+        wsConnections,
+      });
+    } catch (err) {
+      // Cleanup partial registrations if activation threw
+      for (const id of slotIds) {
+        this.slots.delete(id);
+      }
+      for (const url of blobUrls) {
+        try {
+          URL.revokeObjectURL(url);
+        } catch {
+          // Ignore revoke errors
+        }
+      }
+      this.trayStatuses.delete(record.id);
+      const msg = err instanceof Error ? err.message : String(err);
+      this.errors.set(record.id, msg);
+    }
+    this.notifyState();
+  }
+
+  public unloadPlugin(pluginId: string): void {
+    const handle = this.loaded.get(pluginId);
+    if (!handle) return;
+    if (handle.cleanup) {
+      try {
+        handle.cleanup();
+      } catch {
+        // Isolate cleanup errors
+      }
+    }
+    for (const slotId of handle.slotIds) {
+      this.slots.delete(slotId);
+    }
+    for (const connId of handle.wsConnections) {
+      const key = `${pluginId}:${connId}`;
+      this.wsMessageHandlers.delete(key);
+      this.wsCloseHandlers.delete(key);
+      void ipc.pluginWsClose(pluginId, connId).catch(() => {});
+    }
+    for (const url of handle.blobUrls) {
+      try {
+        URL.revokeObjectURL(url);
+      } catch {
+        // Ignore revoke errors
+      }
+    }
+    this.trayStatuses.delete(pluginId);
+    this.loaded.delete(pluginId);
+    this.notifyState();
+  }
+
+  public disposeAll(): void {
+    for (const id of Array.from(this.loaded.keys())) {
+      this.unloadPlugin(id);
+    }
+    this.localeListeners.clear();
+    this.themeListeners.clear();
+    this.telemetryListeners.clear();
+  }
+
+  private createFrozenContext(
+    record: PluginRecord,
+    translate: (key: string, vars?: Record<string, string | number>) => string,
+    slotIds: Set<string>,
+    wsConnections: Set<string>
+  ): LunaPluginContext {
+    const pluginId = record.id;
+    const runtime = this;
+
+    const mpvApi = Object.freeze({
+      getTelemetry: () => ipc.mpvGetTelemetry(),
+      getCachedTelemetry: () => ({
+        ...runtime.telemetry,
+      }),
+      subscribeTelemetry: (cb: (telemetry: MpvTelemetry) => void) => {
+        runtime.telemetryListeners.add(cb);
+        return () => {
+          runtime.telemetryListeners.delete(cb);
+        };
+      },
+      command: (args: string[]) => ipc.mpvCommand(args),
+      setProperty: (name: string, value: unknown) => ipc.mpvSetProperty(name, value),
+      getProperty: <T = unknown>(name: string) => ipc.mpvGetProperty<T>(name),
+      openFile: async (path: string, startTime?: number) => {
+        await ipc.mpvOpenFile(path, startTime);
+        runtime.callbacks.onMediaOpened?.();
+      },
+      openUrl: async (
+        url: string,
+        headers?: Record<string, string>,
+        audioUrl?: string,
+        title?: string
+      ) => {
+        await ipc.mpvOpenUrl(url, headers, audioUrl, title);
+        runtime.callbacks.onMediaOpened?.();
+      },
+      runBenchmark: (durationSecs = 15) => ipc.mpvRunBenchmark(durationSecs),
+    });
+
+    const storageApi = Object.freeze({
+      get: <T = unknown>(key: string) => ipc.pluginStorageGet<T>(pluginId, key),
+      set: (key: string, value: unknown) => ipc.pluginStorageSet(pluginId, key, value),
+    });
+
+    const keychainApi = Object.freeze({
+      get: (account: string) => ipc.pluginKeychainGet(pluginId, account),
+      set: (account: string, secret: string) => ipc.pluginKeychainSet(pluginId, account, secret),
+      delete: (account: string) => ipc.pluginKeychainDelete(pluginId, account),
+    });
+
+    const subprocessApi = Object.freeze({
+      run: (program: string, args: string[], timeoutMs?: number) =>
+        ipc.pluginSubprocessRun(pluginId, program, args, timeoutMs),
+    });
+
+    const httpShareApi = Object.freeze({
+      start: (filePath: string, bindAddr?: string) =>
+        ipc.pluginHttpShareStart(pluginId, filePath, bindAddr),
+      stop: (shareId: string) => ipc.pluginHttpShareStop(pluginId, shareId),
+    });
+
+    const wsApi = Object.freeze({
+      connect: async (urlOrConnId: string, maybeUrl?: string): Promise<string> => {
+        let connId: string;
+        let url: string;
+        if (typeof maybeUrl === "string") {
+          connId = urlOrConnId;
+          url = maybeUrl;
+        } else {
+          runtime.wsCounter += 1;
+          connId = `ws-${pluginId}-${runtime.wsCounter}`;
+          url = urlOrConnId;
+        }
+        wsConnections.add(connId);
+        await ipc.pluginWsConnect(pluginId, connId, url);
+        return connId;
+      },
+      send: (connId: string, payload: string) => ipc.pluginWsSend(pluginId, connId, payload),
+      close: async (connId: string) => {
+        wsConnections.delete(connId);
+        const key = `${pluginId}:${connId}`;
+        runtime.wsMessageHandlers.delete(key);
+        runtime.wsCloseHandlers.delete(key);
+        await ipc.pluginWsClose(pluginId, connId);
+      },
+      onMessage: (connId: string, cb: (payload: string) => void) => {
+        const key = `${pluginId}:${connId}`;
+        const set = runtime.wsMessageHandlers.get(key) ?? new Set();
+        set.add(cb);
+        runtime.wsMessageHandlers.set(key, set);
+        return () => {
+          set.delete(cb);
+          if (set.size === 0) runtime.wsMessageHandlers.delete(key);
+        };
+      },
+      onClose: (connId: string, cb: (reason: string) => void) => {
+        const key = `${pluginId}:${connId}`;
+        const set = runtime.wsCloseHandlers.get(key) ?? new Set();
+        set.add(cb);
+        runtime.wsCloseHandlers.set(key, set);
+        return () => {
+          set.delete(cb);
+          if (set.size === 0) runtime.wsCloseHandlers.delete(key);
+        };
+      },
+    });
+
+    const httpFetchApi = Object.freeze({
+      request: (req: Parameters<typeof ipc.pluginHttpFetch>[1]) => ipc.pluginHttpFetch(pluginId, req),
+    });
+
+    const fsApi = Object.freeze({
+      listLocalFiles: (dir: string, extensions?: string[]) =>
+        ipc.pluginListLocalFiles(pluginId, dir, extensions),
+    });
+
+    const uiApi = Object.freeze({
+      showToast: (message: string, tone: ToastTone = "info") => {
+        runtime.callbacks.onShowToast(message, tone === "error" ? "danger" : tone);
+      },
+      openDrawerTab: (slotId: string) => {
+        runtime.callbacks.onOpenDrawerTab(slotId);
+      },
+      closeDrawer: () => {
+        runtime.callbacks.onCloseDrawer();
+      },
+      setTrayStatus: (status: string | { text: string; active?: boolean } | null) => {
+        const text = typeof status === "string" ? status : status?.text ?? "";
+        const active = typeof status === "string" ? true : status?.active;
+        if (!text.trim()) {
+          runtime.trayStatuses.delete(pluginId);
+        } else {
+          runtime.trayStatuses.set(pluginId, {
+            pluginId,
+            text,
+            active,
+          });
+        }
+        runtime.notifyState();
+      },
+      registerSlot: (slotType: PluginSlotType, descriptor: PluginSlotDescriptor) => {
+        if (!record.slots.includes(slotType)) {
+          throw new Error(
+            `Plugin "${pluginId}" attempted to register undeclared slot "${slotType}"`
+          );
+        }
+        const registered: RegisteredPluginSlot = {
+          ...descriptor,
+          pluginId,
+          slotType,
+          translate,
+        };
+        runtime.slots.set(descriptor.id, registered);
+        slotIds.add(descriptor.id);
+        runtime.notifyState();
+        return () => {
+          runtime.slots.delete(descriptor.id);
+          slotIds.delete(descriptor.id);
+          runtime.notifyState();
+        };
+      },
+      updateSlot: (
+        slotId: string,
+        patch: Partial<Pick<PluginSlotDescriptor, "title" | "description" | "badge">>
+      ) => {
+        const existing = runtime.slots.get(slotId);
+        if (!existing || existing.pluginId !== pluginId) return;
+        runtime.slots.set(slotId, { ...existing, ...patch });
+        runtime.notifyState();
+      },
+    });
+
+    const ctx: LunaPluginContext = {
+      pluginId,
+      rootDir: record.root_dir,
+      get locale() {
+        return runtime.locale;
+      },
+      get theme() {
+        return runtime.theme;
+      },
+      t: translate,
+      onLocaleChange: (cb) => {
+        runtime.localeListeners.add(cb);
+        return () => {
+          runtime.localeListeners.delete(cb);
+        };
+      },
+      onThemeChange: (cb) => {
+        runtime.themeListeners.add(cb);
+        return () => {
+          runtime.themeListeners.delete(cb);
+        };
+      },
+      mpv: mpvApi,
+      storage: storageApi,
+      keychain: keychainApi,
+      subprocess: subprocessApi,
+      httpShare: httpShareApi,
+      ws: wsApi,
+      httpFetch: httpFetchApi,
+      fs: fsApi,
+      ui: uiApi,
+    };
+
+    return Object.freeze(ctx);
+  }
+}

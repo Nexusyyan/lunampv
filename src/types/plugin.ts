@@ -1,0 +1,118 @@
+import type {
+  BenchmarkReport,
+  HttpFetchRequest,
+  HttpFetchResponse,
+  HttpShareInfo,
+  LocalFileEntry,
+  Locale,
+  MpvTelemetry,
+  PluginSlotType,
+  ResolvedTheme,
+  SubprocessOutput,
+} from "./ipc";
+
+export type ToastTone = "info" | "success" | "warning" | "danger" | "error";
+
+export interface PluginSlotMountApi {
+  getLocale: () => Locale;
+  getTheme: () => ResolvedTheme;
+  t: (key: string, vars?: Record<string, string | number>) => string;
+  onUpdate: (cb: (state: { locale: Locale; theme: ResolvedTheme }) => void) => () => void;
+  setBadge: (badge: string | undefined) => void;
+}
+
+export interface PluginSlotDescriptor {
+  id: string;
+  title: string;
+  titleKey?: string;
+  description?: string;
+  descriptionKey?: string;
+  icon?: string;
+  badge?: string;
+  order?: number;
+  onClick?: () => void | Promise<void>;
+  mount?: (container: HTMLElement, api: PluginSlotMountApi) => void | (() => void);
+}
+
+export interface RegisteredPluginSlot extends PluginSlotDescriptor {
+  pluginId: string;
+  slotType: PluginSlotType;
+  translate: (key: string, vars?: Record<string, string | number>) => string;
+}
+
+export interface PluginTrayStatus {
+  pluginId: string;
+  text: string;
+  active?: boolean;
+}
+
+export interface LunaPluginContext {
+  readonly pluginId: string;
+  readonly rootDir: string;
+  readonly locale: Locale;
+  readonly theme: ResolvedTheme;
+  t(key: string, vars?: Record<string, string | number>): string;
+  onLocaleChange(cb: (locale: Locale) => void): () => void;
+  onThemeChange(cb: (theme: ResolvedTheme) => void): () => void;
+  readonly mpv: {
+    getTelemetry(): Promise<MpvTelemetry>;
+    getCachedTelemetry(): MpvTelemetry;
+    subscribeTelemetry(cb: (telemetry: MpvTelemetry) => void): () => void;
+    command(args: string[]): Promise<void>;
+    setProperty(name: string, value: unknown): Promise<void>;
+    getProperty<T = unknown>(name: string): Promise<T>;
+    openFile(path: string, startTime?: number): Promise<void>;
+    openUrl(
+      url: string,
+      headers?: Record<string, string>,
+      audioUrl?: string,
+      title?: string
+    ): Promise<void>;
+    runBenchmark(durationSecs?: number): Promise<BenchmarkReport>;
+  };
+  readonly storage: {
+    get<T = unknown>(key: string): Promise<T | null>;
+    set(key: string, value: unknown): Promise<void>;
+  };
+  readonly keychain: {
+    get(account: string): Promise<string | null>;
+    set(account: string, secret: string): Promise<void>;
+    delete(account: string): Promise<void>;
+  };
+  readonly subprocess: {
+    run(program: string, args: string[], timeoutMs?: number): Promise<SubprocessOutput>;
+  };
+  readonly httpShare: {
+    start(filePath: string, bindAddr?: string): Promise<HttpShareInfo>;
+    stop(shareId: string): Promise<void>;
+  };
+  readonly ws: {
+    connect(urlOrConnId: string, maybeUrl?: string): Promise<string>;
+    send(connId: string, payload: string): Promise<void>;
+    close(connId: string): Promise<void>;
+    onMessage(connId: string, cb: (payload: string) => void): () => void;
+    onClose(connId: string, cb: (reason: string) => void): () => void;
+  };
+  readonly httpFetch: {
+    request(req: HttpFetchRequest): Promise<HttpFetchResponse>;
+  };
+  readonly fs: {
+    listLocalFiles(dir: string, extensions?: string[]): Promise<LocalFileEntry[]>;
+  };
+  readonly ui: {
+    showToast(message: string, tone?: ToastTone): void;
+    openDrawerTab(slotId: string): void;
+    closeDrawer(): void;
+    setTrayStatus(status: string | { text: string; active?: boolean } | null): void;
+    registerSlot(slotType: PluginSlotType, descriptor: PluginSlotDescriptor): () => void;
+    updateSlot(
+      slotId: string,
+      patch: Partial<Pick<PluginSlotDescriptor, "title" | "description" | "badge">>
+    ): void;
+  };
+}
+
+export type PluginModuleExports = {
+  activate?: (ctx: LunaPluginContext) => void | (() => void) | Promise<void | (() => void)>;
+  default?: (ctx: LunaPluginContext) => void | (() => void) | Promise<void | (() => void)>;
+};
