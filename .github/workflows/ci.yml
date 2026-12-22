@@ -1,0 +1,137 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  RUSTC_WRAPPER: sccache
+  SCCACHE_GHA_ENABLED: "true"
+
+jobs:
+  verify:
+    name: Verify (${{ matrix.label }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: macOS arm64
+            os: macos-latest
+          - label: Windows x64
+            os: windows-latest
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Speed up Windows runner (Defender exclusion and lld-link)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          if (Get-Command Add-MpPreference -ErrorAction SilentlyContinue) {
+            $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME '.cargo' }
+            foreach ($p in @($env:GITHUB_WORKSPACE, $cargoHome)) {
+              try { Add-MpPreference -ExclusionPath $p } catch { Write-Host "Defender exclusion skipped for ${p}: $_" }
+            }
+            foreach ($proc in @('rustc.exe', 'cargo.exe', 'sccache.exe', 'lld-link.exe', 'link.exe')) {
+              try { Add-MpPreference -ExclusionProcess $proc } catch {}
+            }
+            Write-Host "Configured Windows Defender exclusions for Rust build."
+          }
+          $lldCandidates = @(
+            (Get-Command lld-link.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue),
+            'C:\Program Files\LLVM\bin\lld-link.exe'
+          ) | Where-Object { $_ -and (Test-Path $_) }
+          $lld = $lldCandidates | Select-Object -First 1
+          if ($lld) {
+            "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$lld" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            Write-Host "Enabled fast LLVM linker: $lld"
+          } else {
+            Write-Host "lld-link.exe not found; keeping default MSVC link.exe"
+          }
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Setup sccache
+        uses: mozilla-actions/sccache-action@v0.0.11
+
+      - name: Cache Cargo registry
+        uses: Swatinem/rust-cache@v2
+        with:
+          cache-targets: false
+          cache-bin: false
+          shared-key: "lunampv-cargo-registry"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Verify pure 7-bit ASCII source files
+        run: node scripts/check_ascii.mjs --root "."
+
+      - name: Lint DESIGN.md schema and WCAG contrast
+        run: pnpm design:lint
+
+      - name: TypeScript typecheck
+        run: pnpm typecheck
+
+      - name: Frontend unit tests
+        run: pnpm test
+
+      - name: Build frontend bundle
+        run: pnpm build
+
+      - name: First-party plugin unit tests
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const { execFileSync } = require("node:child_process");
+            const tests = [];
+            function walk(dir) {
+              if (!fs.existsSync(dir)) return;
+              for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+                const full = path.join(dir, e.name);
+                if (e.isDirectory()) walk(full);
+                else if (e.isFile() && e.name.endsWith(".test.mjs")) tests.push(full);
+              }
+            }
+            walk("plugins");
+            if (tests.length === 0) throw new Error("No plugin test files found under plugins/");
+            execFileSync(process.execPath, ["--test", ...tests.sort()], { stdio: "inherit" });
+          '
+
+      - name: Rust Clippy (deny warnings)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Rust workspace tests
+        run: cargo test --workspace

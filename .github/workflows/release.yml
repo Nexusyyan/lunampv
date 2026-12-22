@@ -1,0 +1,456 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.1.0; defaults to v<version> from Cargo.toml)'
+        required: false
+        type: string
+      dry_run:
+        description: 'Run full checks, builds, and warm main sccache without publishing a GitHub Release'
+        required: false
+        type: boolean
+        default: false
+      skip_rust_checks:
+        description: 'Skip Rust clippy/test when ci.yml already verified this exact commit'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  RUSTC_WRAPPER: sccache
+  SCCACHE_GHA_ENABLED: "true"
+
+jobs:
+  meta:
+    name: Resolve Release Metadata
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      version: ${{ steps.resolve.outputs.version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release tag and version
+        id: resolve
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            let tag = "";
+            if (process.env.GITHUB_EVENT_NAME === "push") {
+              tag = process.env.GITHUB_REF_NAME || "";
+            } else if ((process.env.INPUT_TAG || "").trim()) {
+              tag = process.env.INPUT_TAG.trim();
+            } else {
+              const cargo = fs.readFileSync("Cargo.toml", "utf8");
+              const m = cargo.match(/^\s*version\s*=\s*"([^"]+)"/m);
+              if (!m) throw new Error("Failed to read workspace version from Cargo.toml");
+              tag = `v${m[1]}`;
+            }
+            if (!/^v\d+\.\d+\.\d+([-.][0-9A-Za-z.]+)?$/.test(tag)) {
+              throw new Error(`Invalid release tag: ${tag}`);
+            }
+            const version = tag.slice(1);
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `tag=${tag}\nversion=${version}\n`);
+            console.log(`Resolved tag=${tag}, version=${version}`);
+          '
+
+  build-macos:
+    name: Build macOS arm64 Release
+    needs: meta
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Setup sccache
+        uses: mozilla-actions/sccache-action@v0.0.11
+
+      - name: Cache Cargo registry
+        uses: Swatinem/rust-cache@v2
+        with:
+          cache-targets: false
+          cache-bin: false
+          shared-key: "lunampv-cargo-registry"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run pre-release static and frontend checks
+        run: |
+          node scripts/check_ascii.mjs --root "."
+          pnpm design:lint
+          pnpm typecheck
+          pnpm test
+          pnpm build
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const { execFileSync } = require("node:child_process");
+            const tests = [];
+            function walk(dir) {
+              if (!fs.existsSync(dir)) return;
+              for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+                const full = path.join(dir, e.name);
+                if (e.isDirectory()) walk(full);
+                else if (e.isFile() && e.name.endsWith(".test.mjs")) tests.push(full);
+              }
+            }
+            walk("plugins");
+            execFileSync(process.execPath, ["--test", ...tests.sort()], { stdio: "inherit" });
+          '
+
+      - name: Run Rust verification (single-round release gate)
+        if: ${{ inputs.skip_rust_checks != true }}
+        run: |
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
+
+      - name: Prepare macOS libmpv runtime
+        run: |
+          if [ -f "scripts/build-macos-libmpv.mjs" ]; then
+            node scripts/build-macos-libmpv.mjs || true
+          fi
+          if [ ! -f "src-tauri/runtime/macos/libmpv.2.dylib" ]; then
+            brew install mpv
+            mkdir -p src-tauri/runtime/macos
+            cp "$(brew --prefix mpv)/lib/libmpv.2.dylib" src-tauri/runtime/macos/libmpv.2.dylib
+          fi
+
+      - name: Package macOS ZIP, ULMO DMG, and relay archive
+        run: node scripts/package-macos.mjs --version "${{ needs.meta.outputs.version }}" --out-dir release-artifacts
+
+      - name: Upload macOS release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: lunampv-${{ needs.meta.outputs.tag }}-macos-arm64
+          path: |
+            release-artifacts/*.zip
+            release-artifacts/*.dmg
+            release-artifacts/*.tar.gz
+
+  build-windows:
+    name: Build Windows x64 Portable Release
+    needs: meta
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Speed up Windows runner (Defender exclusion and lld-link)
+        run: |
+          $ErrorActionPreference = 'Continue'
+          if (Get-Command Add-MpPreference -ErrorAction SilentlyContinue) {
+            $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME '.cargo' }
+            foreach ($p in @($env:GITHUB_WORKSPACE, $cargoHome)) {
+              try { Add-MpPreference -ExclusionPath $p } catch { Write-Host "Defender exclusion skipped for ${p}: $_" }
+            }
+            foreach ($proc in @('rustc.exe', 'cargo.exe', 'sccache.exe', 'lld-link.exe', 'link.exe')) {
+              try { Add-MpPreference -ExclusionProcess $proc } catch {}
+            }
+            Write-Host "Configured Windows Defender exclusions for Rust build."
+          }
+          $lldCandidates = @(
+            (Get-Command lld-link.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue),
+            'C:\Program Files\LLVM\bin\lld-link.exe'
+          ) | Where-Object { $_ -and (Test-Path $_) }
+          $lld = $lldCandidates | Select-Object -First 1
+          if ($lld) {
+            "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$lld" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            Write-Host "Enabled fast LLVM linker: $lld"
+          } else {
+            Write-Host "lld-link.exe not found; keeping default MSVC link.exe"
+          }
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Setup sccache
+        uses: mozilla-actions/sccache-action@v0.0.11
+
+      - name: Cache Cargo registry
+        uses: Swatinem/rust-cache@v2
+        with:
+          cache-targets: false
+          cache-bin: false
+          shared-key: "lunampv-cargo-registry"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install frontend dependencies
+        run: |
+          pnpm install --frozen-lockfile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run pre-release static and frontend checks
+        run: |
+          $ErrorActionPreference = 'Stop'
+          node scripts/check_ascii.mjs --root "."
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm typecheck
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $pluginTestScript = @'
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const { execFileSync } = require("node:child_process");
+          const tests = [];
+          function walk(dir) {
+            if (!fs.existsSync(dir)) return;
+            for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+              const full = path.join(dir, e.name);
+              if (e.isDirectory()) walk(full);
+              else if (e.isFile() && e.name.endsWith(".test.mjs")) tests.push(full);
+            }
+          }
+          walk("plugins");
+          execFileSync(process.execPath, ["--test", ...tests.sort()], { stdio: "inherit" });
+          '@
+          $pluginTestScript | node -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run Rust verification (single-round release gate)
+        if: ${{ inputs.skip_rust_checks != true }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo clippy --workspace --all-targets -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --workspace
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Fetch Windows libmpv-2.dll runtime
+        run: |
+          $ErrorActionPreference = 'Stop'
+          node scripts/fetch-win-libmpv.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Package Windows portable ZIP and relay archive
+        run: |
+          $ErrorActionPreference = 'Stop'
+          node scripts/package-windows.mjs --native --version "${{ needs.meta.outputs.version }}" --out-dir release-artifacts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload Windows release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: lunampv-${{ needs.meta.outputs.tag }}-windows-x64
+          path: |
+            release-artifacts/*.zip
+
+  publish:
+    name: Publish Unified GitHub Release
+    needs: [meta, build-macos, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout full Git history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download platform release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: Generate unified SHA256SUMS.txt and release notes
+        env:
+          RELEASE_TAG: ${{ needs.meta.outputs.tag }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          node -e '
+            const { execFileSync } = require("node:child_process");
+            const crypto = require("node:crypto");
+            const fs = require("node:fs");
+            const path = require("node:path");
+
+            const outDir = "release-artifacts";
+            const assets = fs.readdirSync(outDir)
+              .filter((f) => f !== "SHA256SUMS.txt" && /\.(zip|dmg|tar\.gz|exe)$/.test(f))
+              .sort();
+
+            if (assets.length === 0) {
+              throw new Error("No release assets found in release-artifacts/");
+            }
+
+            const hashes = assets.map((name) => {
+              const digest = crypto.createHash("sha256")
+                .update(fs.readFileSync(path.join(outDir, name)))
+                .digest("hex");
+              return { name, digest };
+            });
+
+            const sumsText = hashes.map((h) => `${h.digest}  ${h.name}`).join("\n") + "\n";
+            fs.writeFileSync(path.join(outDir, "SHA256SUMS.txt"), sumsText, "utf8");
+            console.log("Unified SHA256SUMS.txt:\n" + sumsText);
+
+            const tag = process.env.RELEASE_TAG || "";
+            const repo = process.env.GH_REPO || "";
+            const headSha = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+            const tags = execFileSync("git", ["tag", "--merged", "HEAD", "--sort=-v:refname"], { encoding: "utf8" })
+              .split(/\r?\n/)
+              .map((s) => s.trim())
+              .filter((s) => /^v\d+\.\d+\.\d+([-.][0-9A-Za-z.]+)?$/.test(s) && s !== tag);
+
+            let prevTag = "";
+            for (const candidate of tags) {
+              const candidateSha = execFileSync("git", ["rev-parse", `${candidate}^{commit}`], { encoding: "utf8" }).trim();
+              if (candidateSha !== headSha) {
+                prevTag = candidate;
+                break;
+              }
+            }
+
+            const range = prevTag ? `${prevTag}..HEAD` : "HEAD";
+            const rawLog = execFileSync(
+              "git",
+              ["log", range, "--no-merges", "--max-count=50", "--pretty=format:%h%x09%s"],
+              { encoding: "utf8" }
+            ).trim();
+
+            const allCommits = rawLog
+              ? rawLog.split(/\r?\n/).map((line) => {
+                  const idx = line.indexOf("\t");
+                  const sha = idx >= 0 ? line.slice(0, idx).trim() : "";
+                  const rawSubject = idx >= 0 ? line.slice(idx + 1).trim() : line.trim();
+                  const subject = rawSubject.replace(/\s*\[(skip ci|ci skip)\]\s*/gi, " ").trim();
+                  return { sha, subject };
+                }).filter((c) => c.subject.length > 0)
+              : [];
+
+            const isNoise = (subject) =>
+              /^chore\(release\)\s*:/i.test(subject) ||
+              /^release\s*:\s*v?\d+\.\d+\.\d+/i.test(subject) ||
+              /^bump version to v?\d+\.\d+\.\d+/i.test(subject);
+
+            const filtered = allCommits.filter((c) => !isNoise(c.subject));
+            const commits = filtered.length > 0 ? filtered : allCommits;
+
+            const groups = [
+              { title: "Features", types: new Set(["feat"]), items: [] },
+              { title: "Fixes", types: new Set(["fix"]), items: [] },
+              { title: "Improvements", types: new Set(["perf", "refactor"]), items: [] },
+              { title: "Other Changes", types: null, items: [] },
+            ];
+
+            for (const { sha, subject } of commits) {
+              const m = subject.match(/^([a-z]+)(?:\(([^)]+)\))?(!)?:\s*(.+)$/i);
+              const type = m ? m[1].toLowerCase() : "";
+              const scope = m && m[2] ? m[2].trim() : "";
+              const breaking = m && m[3] ? "**[BREAKING]** " : "";
+              const desc = m ? m[4].trim() : subject;
+              const bullet = scope
+                ? `- ${breaking}**${scope}**: ${desc} (\`${sha}\`)`
+                : `- ${breaking}${desc} (\`${sha}\`)`;
+              const bucket = groups.find((g) => g.types && g.types.has(type)) || groups[groups.length - 1];
+              bucket.items.push(bullet);
+            }
+
+            const notes = ["### What\x27s Changed", ""];
+            let hasBullets = false;
+            for (const g of groups) {
+              if (g.items.length === 0) continue;
+              hasBullets = true;
+              notes.push(`#### ${g.title}`, ...g.items, "");
+            }
+            if (!hasBullets) {
+              notes.push(`- Maintenance release (${tag}).`, "");
+            }
+            if (prevTag && repo) {
+              notes.push(`**Full Changelog**: https://github.com/${repo}/compare/${prevTag}...${tag}`, "");
+            }
+
+            notes.push(
+              "### Downloads",
+              "",
+              "| Asset | SHA-256 |",
+              "| --- | --- |",
+              ...hashes.map((h) => `| \`${h.name}\` | \`${h.digest}\` |`),
+              "",
+              "> Verify every download against `SHA256SUMS.txt`. Existing LunaMPV installations can also update directly via **Settings -> Updates & About**.",
+              ""
+            );
+
+            fs.writeFileSync("release-notes.md", notes.join("\n"), "utf8");
+          '
+
+      - name: Upload consolidated checksums artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lunampv-${{ needs.meta.outputs.tag }}-checksums
+          path: release-artifacts/SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        if: ${{ inputs.dry_run != true }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          TAG="${RELEASE_TAG}"
+          FILES=(release-artifacts/*)
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            echo "Release ${TAG} already exists; uploading updated assets..."
+            gh release upload "${TAG}" "${FILES[@]}" --clobber
+            gh release edit "${TAG}" --title "LunaMPV ${TAG}" --notes-file release-notes.md
+          else
+            echo "Creating GitHub Release ${TAG}..."
+            ARGS=(release create "${TAG}" "${FILES[@]}" --title "LunaMPV ${TAG}" --notes-file release-notes.md --target "${GITHUB_SHA}")
+            if [[ "${TAG}" == *-* ]]; then
+              ARGS+=(--prerelease)
+            fi
+            gh "${ARGS[@]}"
+          fi
