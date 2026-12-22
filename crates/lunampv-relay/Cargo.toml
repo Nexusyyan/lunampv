@@ -1,0 +1,29 @@
+[package]
+name = "lunampv-relay"
+description = "Lightweight WebSocket room relay for LunaMPV Watch Together"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lib]
+name = "lunampv_relay"
+path = "src/lib.rs"
+
+[[bin]]
+name = "lunampv-relay"
+path = "src/main.rs"
+
+[dependencies]
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tokio-tungstenite = { version = "0.26", default-features = false, features = ["handshake"] }
+tracing = { workspace = true }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt"] }
+uuid = { workspace = true }
+
+[dev-dependencies]
+tokio-tungstenite = { version = "0.26", default-features = false, features = ["connect", "handshake"] }
