@@ -1,6 +1,7 @@
 # Build outputs
 target/
 dist/
+dist-release/
 node_modules/
 .cache/
 /src-tauri/target

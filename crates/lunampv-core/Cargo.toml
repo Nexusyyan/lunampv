@@ -1,0 +1,14 @@
+[package]
+name = "lunampv-core"
+description = "Core settings, keymap presets, playback history, playlist, and atomic persistence for LunaMPV"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+chrono.workspace = true
+dirs.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
