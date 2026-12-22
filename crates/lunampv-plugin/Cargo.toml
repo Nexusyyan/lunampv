@@ -1,0 +1,37 @@
+[package]
+name = "lunampv-plugin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Declarative JS/TS plugin host, manifest loader, permission broker, and capability bridges for LunaMPV"
+
+[dependencies]
+base64 = "0.22"
+dirs = { workspace = true }
+futures-util = "0.3"
+getrandom = "0.2"
+hex = { workspace = true }
+if-addrs = "0.13"
+reqwest = { workspace = true, features = ["gzip", "deflate"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tokio-tungstenite = { version = "0.26", features = ["native-tls"] }
+tracing = { workspace = true }
+url = "2"
+uuid = { workspace = true }
+zip = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", features = ["apple-native"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3", features = ["windows-native"] }
+
+[target.'cfg(not(any(target_os = "macos", target_os = "windows")))'.dependencies]
+keyring = { version = "3" }
+
+[dev-dependencies]
+tempfile = "3"
