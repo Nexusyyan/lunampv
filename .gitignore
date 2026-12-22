@@ -1,0 +1,20 @@
+# Build outputs
+target/
+dist/
+node_modules/
+.cache/
+/src-tauri/target
+/src-tauri/gen
+
+# Bundled runtime binaries (fetched or built reproducibly via scripts / CI)
+src-tauri/runtime/
+
+# Portable user data directory
+/lunampv-data/
+portable.json
+
+# OS and editor noise
+.DS_Store
+Thumbs.db
+*.log
+*.tmp

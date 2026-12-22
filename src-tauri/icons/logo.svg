@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
+  <defs>
+    <linearGradient id="tile-bg" x1="128" y1="96" x2="896" y2="960" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#E5ECF7"/>
+    </linearGradient>
+    <linearGradient id="tile-rim" x1="128" y1="64" x2="896" y2="960" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#94A3B8" stop-opacity="0.34"/>
+    </linearGradient>
+    <linearGradient id="moon-fill" x1="256" y1="224" x2="736" y2="832" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E293B"/>
+      <stop offset="100%" stop-color="#334155"/>
+    </linearGradient>
+    <linearGradient id="play-fill" x1="560" y1="360" x2="808" y2="672" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3B82F6"/>
+      <stop offset="100%" stop-color="#1D4ED8"/>
+    </linearGradient>
+    <radialGradient id="lunar-glow" cx="62%" cy="38%" r="52%">
+      <stop offset="0%" stop-color="#60A5FA" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#60A5FA" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- Optical Squircle Light Frost Tile (896x896 centered with 64px macOS/Windows margin) -->
+  <rect x="64" y="64" width="896" height="896" rx="220" fill="url(#tile-bg)"/>
+  <rect x="64" y="64" width="896" height="896" rx="220" fill="url(#lunar-glow)"/>
+  <rect x="72" y="72" width="880" height="880" rx="212" stroke="url(#tile-rim)" stroke-width="16"/>
+
+  <!-- Geometric Waxing Crescent (Exact Two-Circle Arc Intersection, Deep Lunar Slate) -->
+  <path d="M621.89 218.28A313.60 313.60 0 1 0 757.63 706.96A256.00 256.00 0 1 1 621.89 218.28Z" fill="url(#moon-fill)"/>
+
+  <!-- Softly Rounded Play Triangle Cradled Inside Crescent Cavity (Nocturnal Cobalt) -->
+  <path d="M556 382C556 355 585 339 608 352L774 456C795 469 795 499 774 512L608 616C585 630 556 613 556 586V382Z" fill="url(#play-fill)"/>
+</svg>

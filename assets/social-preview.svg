@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" fill="none">
+  <defs>
+    <linearGradient id="sp-bg" x1="0" y1="0" x2="1280" y2="640" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0B1019"/>
+      <stop offset="55%" stop-color="#111A2B"/>
+      <stop offset="100%" stop-color="#0C1320"/>
+    </linearGradient>
+    <radialGradient id="sp-halo-left" cx="24%" cy="46%" r="44%">
+      <stop offset="0%" stop-color="#60A5FA" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#60A5FA" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="sp-halo-right" cx="82%" cy="22%" r="38%">
+      <stop offset="0%" stop-color="#93C5FD" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#93C5FD" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sp-tile" x1="112" y1="184" x2="320" y2="408" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#E5ECF7"/>
+    </linearGradient>
+    <linearGradient id="sp-moon" x1="150" y1="226" x2="270" y2="378" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E293B"/>
+      <stop offset="100%" stop-color="#334155"/>
+    </linearGradient>
+    <linearGradient id="sp-play" x1="224" y1="264" x2="294" y2="342" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3B82F6"/>
+      <stop offset="100%" stop-color="#1D4ED8"/>
+    </linearGradient>
+    <linearGradient id="sp-hud" x1="112" y1="470" x2="1168" y2="572" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#172033" stop-opacity="0.78"/>
+      <stop offset="100%" stop-color="#101726" stop-opacity="0.62"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1280" height="640" fill="url(#sp-bg)"/>
+  <rect width="1280" height="640" fill="url(#sp-halo-left)"/>
+  <rect width="1280" height="640" fill="url(#sp-halo-right)"/>
+
+  <!-- Subtle architectural frame hairline -->
+  <rect x="36" y="36" width="1208" height="568" rx="28" stroke="#E2EEFF" stroke-opacity="0.10" stroke-width="1.5"/>
+
+  <!-- Light Frost Squircle Emblem (224x224) -->
+  <g transform="translate(112, 168)">
+    <rect x="0" y="0" width="224" height="224" rx="56" fill="url(#sp-tile)"/>
+    <rect x="2" y="2" width="220" height="220" rx="54" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="4"/>
+    <g transform="scale(0.21875)">
+      <path d="M621.89 218.28A313.60 313.60 0 1 0 757.63 706.96A256.00 256.00 0 1 1 621.89 218.28Z" fill="url(#sp-moon)"/>
+      <path d="M556 382C556 355 585 339 608 352L774 456C795 469 795 499 774 512L608 616C585 630 556 613 556 586V382Z" fill="url(#sp-play)"/>
+    </g>
+  </g>
+
+  <!-- Typography Block -->
+  <text x="384" y="256" fill="#F8FAFC" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif" font-size="84" font-weight="700" letter-spacing="-2.4">LunaMPV</text>
+  <text x="386" y="314" fill="#CBD5E1" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', sans-serif" font-size="28" font-weight="400">Lightweight, minimalist desktop video player built on native libmpv.</text>
+  <text x="386" y="362" fill="#8AB4F8" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', sans-serif" font-size="21" font-weight="500">macOS Metal (macvk)   /   Windows Vulkan &amp; D3D11   /   Modular JS/TS Plugins</text>
+
+  <!-- Signature Silver Nocturne Floating Pill HUD Silhouette -->
+  <g transform="translate(112, 464)">
+    <rect x="0" y="0" width="1056" height="84" rx="22" fill="url(#sp-hud)" stroke="#E2EEFF" stroke-opacity="0.18" stroke-width="1.5"/>
+    <!-- Progress track -->
+    <rect x="92" y="24" width="872" height="6" rx="3" fill="#FFFFFF" fill-opacity="0.16"/>
+    <rect x="92" y="24" width="380" height="6" rx="3" fill="#8AB4F8"/>
+    <circle cx="472" cy="27" r="7" fill="#FFFFFF"/>
+    <!-- Timecodes -->
+    <text x="28" y="32" fill="#E2E8F0" font-family="'SF Mono', ui-monospace, monospace" font-size="14" font-weight="500">00:42</text>
+    <text x="984" y="32" fill="#94A3B8" font-family="'SF Mono', ui-monospace, monospace" font-size="14" font-weight="500">02:04</text>
+    <!-- Minimal HUD Controls -->
+    <rect x="28" y="48" width="68" height="22" rx="8" fill="#8AB4F8" fill-opacity="0.22" stroke="#8AB4F8" stroke-opacity="0.7" stroke-width="1"/>
+    <text x="45" y="63" fill="#E0F0FF" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif" font-size="12" font-weight="600">Play</text>
+    <text x="116" y="63" fill="#94A3B8" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif" font-size="13">gpu-next  |  0 drops  |  HDR10</text>
+    <text x="862" y="63" fill="#CBD5E1" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif" font-size="13">Silver Nocturne  |  GPL-3.0</text>
+  </g>
+</svg>

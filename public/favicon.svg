@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="8" y1="6" x2="56" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#E5ECF7"/>
+    </linearGradient>
+    <linearGradient id="moon" x1="16" y1="14" x2="46" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E293B"/>
+      <stop offset="100%" stop-color="#334155"/>
+    </linearGradient>
+    <linearGradient id="play" x1="35" y1="22" x2="51" y2="42" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3B82F6"/>
+      <stop offset="100%" stop-color="#1D4ED8"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="url(#bg)" stroke="#CBD5E1" stroke-width="1.25"/>
+  <path d="M38.87 13.64A19.60 19.60 0 1 0 47.35 44.19A16.00 16.00 0 1 1 38.87 13.64Z" fill="url(#moon)"/>
+  <path d="M34.75 23.88C34.75 22.19 36.56 21.19 38.00 22.00L48.38 28.50C49.69 29.31 49.69 31.19 48.38 32.00L38.00 38.50C36.56 39.38 34.75 38.31 34.75 36.62V23.88Z" fill="url(#play)"/>
+</svg>
