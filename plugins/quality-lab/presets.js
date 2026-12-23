@@ -480,10 +480,17 @@ export function buildVapourSynthVf(mode, scriptPath, currentVf = "", options = {
     typeof options.bufferedFrames === "number" && options.bufferedFrames >= 1
       ? Math.round(options.bufferedFrames)
       : 4;
+  const hwCores =
+    typeof navigator !== "undefined" &&
+    typeof navigator.hardwareConcurrency === "number" &&
+    navigator.hardwareConcurrency > 0
+      ? Math.round(navigator.hardwareConcurrency)
+      : 8;
+  const defaultConcurrent = Math.min(8, Math.max(4, hwCores));
   const concurrentFrames =
     typeof options.concurrentFrames === "number" && options.concurrentFrames >= 1
       ? Math.round(options.concurrentFrames)
-      : 8;
+      : defaultConcurrent;
   const escaped = escapeMpvFilterPath(scriptPath);
   const vsFilter = `vapoursynth=file=${escaped}:buffered-frames=${bufferedFrames}:concurrent-frames=${concurrentFrames}`;
   return cleaned.length > 0 ? `${cleaned},${vsFilter}` : vsFilter;
@@ -639,8 +646,9 @@ export function normalizeTelemetry(raw) {
   if (Array.isArray(shadersRaw)) {
     shaderList = shadersRaw.filter((s) => typeof s === "string" && s.trim().length > 0);
   } else if (typeof shadersRaw === "string" && shadersRaw.trim().length > 0) {
-    shaderList = shadersRaw
-      .split(/[;:]/)
+    const trimmed = shadersRaw.trim();
+    const isWindowsList = trimmed.includes(";") || /(?:^|;)[A-Za-z]:[\\/]/.test(trimmed);
+    shaderList = (isWindowsList ? trimmed.split(";") : trimmed.split(":"))
       .map((s) => s.trim())
       .filter(Boolean);
   }

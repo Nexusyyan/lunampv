@@ -1460,12 +1460,17 @@ export function activate(ctx) {
           const rate = Number(raw.speed !== undefined ? raw.speed : raw.rate) || 1.0;
           const idle = Boolean(raw.idle_active !== undefined ? raw.idle_active : raw.idleActive);
           const eof = Boolean(raw.eof_reached !== undefined ? raw.eof_reached : raw.eofReached);
+          const capturedAtMs =
+            raw.captured_at_ms !== undefined
+              ? Number(raw.captured_at_ms)
+              : Number(raw.capturedAtMs);
           renderer.syncPlayback({
             timePos: Number.isFinite(timePos) ? timePos : 0,
             paused,
             rate,
             idle,
             eof,
+            capturedAtMs: Number.isFinite(capturedAtMs) && capturedAtMs > 0 ? capturedAtMs : 0,
           });
         })
       : null;

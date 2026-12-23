@@ -17,6 +17,7 @@
   "field.passcode": "Room passcode (optional)",
   "field.passcodePlaceholder": "Optional passcode",
   "field.autoLoad": "Auto-open host shared videos",
+  "field.autoShareOnSwitch": "Auto-share next episode to room",
   "field.roomDanmaku": "On-screen danmaku",
   "field.onlineUrlPlaceholder": "Paste Bilibili, YouTube, or stream URL / BV ID",
   "btn.connect": "Connect Room",
@@ -54,6 +55,7 @@
   "share.broadcasted": "Shared stream sent to room",
   "share.onlineDetected": "Playing online",
   "share.onlineBroadcasted": "Broadcasted online video to room",
+  "share.autoShared": "Auto-shared next episode: {title}",
   "share.resolving": "Resolving host video...",
   "share.loaded": "Loaded shared stream",
   "members.empty": "Connect to a room to view peers.",
@@ -71,5 +73,6 @@
   "toast.invalidOnlineUrl": "Enter a valid http(s) URL or Bilibili BV ID",
   "toast.invalidRoom": "Room code must be 3-32 letters or digits",
   "toast.hostTransferred": "Host transferred",
+  "toast.loadSharedFailed": "Failed to open shared stream: {message}",
   "toast.defaultsSaved": "Watch Together defaults saved"
 }

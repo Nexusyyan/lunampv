@@ -644,7 +644,7 @@ const PLUGIN_CSS = `
   white-space: nowrap;
   pointer-events: none;
   will-change: transform;
-  transform: translate3d(102vw, 0, 0);
+  transform: translate3d(var(--wt-dm-from, 102vw), 0, 0);
   animation: wt-dm-scroll var(--wt-dm-dur, 8.2s) linear forwards;
 }
 .wt-dm-chat {
@@ -692,8 +692,8 @@ const PLUGIN_CSS = `
   line-height: 1;
 }
 @keyframes wt-dm-scroll {
-  0% { transform: translate3d(102vw, 0, 0); }
-  100% { transform: translate3d(-120%, 0, 0); }
+  0% { transform: translate3d(var(--wt-dm-from, 102vw), 0, 0); }
+  100% { transform: translate3d(var(--wt-dm-to, -120%), 0, 0); }
 }
 @media (prefers-reduced-motion: reduce) {
   .wt-btn, .wt-react-btn, .wt-emoji-cell, .wt-switch, .wt-switch::after { transition: none; }
@@ -787,6 +787,7 @@ export function activate(ctx) {
     roomCode: generateRoomCode(6),
     passcode: "",
     autoLoadStream: true,
+    autoShareOnSwitch: true,
     showRoomDanmaku: true,
     status: "disconnected",
     connId: null,
@@ -802,7 +803,9 @@ export function activate(ctx) {
     lastDriftSec: 0,
     activeShare: null,
     selectedShareUrl: "",
+    preferredShareHost: "",
     broadcastedStreamUrl: "",
+    lastAutoSharedKey: "",
     onlineUrlDraft: "",
     remoteStreamUrl: "",
     remoteMediaTitle: "",
@@ -820,6 +823,7 @@ export function activate(ctx) {
   let unsubWsMsg = null;
   let unsubWsClose = null;
   let overlayContainer = null;
+  let autoShareInFlight = false;
   const danmakuLaneFreeAt = new Array(8).fill(0);
   const activeTimers = new Set();
   const uiListeners = new Set();
@@ -906,9 +910,14 @@ export function activate(ctx) {
       return;
     }
     const isReaction = kind === "reaction";
-    const durationMs = isReaction ? 6600 : 8400;
-    const lane = pickDanmakuLane(isReaction ? 1800 : 2800);
-    const topPx = 56 + lane * 42;
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    const rawText = String(text || "").trim();
+    const displayText =
+      rawText.length > 60 ? `${rawText.slice(0, 60).trimEnd()}\u2026` : rawText;
 
     let item;
     if (isReaction) {
@@ -926,13 +935,37 @@ export function activate(ctx) {
               textContent: nickname,
             })
           : null,
-        el("span", { textContent: String(text || "") }),
+        el("span", { textContent: displayText }),
       ]);
     }
 
-    item.style.top = `${topPx}px`;
-    item.style.setProperty("--wt-dm-dur", `${(durationMs / 1000).toFixed(1)}s`);
+    const stageWidth =
+      (overlayContainer && overlayContainer.clientWidth) ||
+      (typeof window !== "undefined" ? window.innerWidth : 1280) ||
+      1280;
+    // Measure item width cleanly for constant-speed scrolling & collision-free lane release.
+    const estimatedWidth = isReaction
+      ? 68 + String(nickname || "").length * 9
+      : 48 + String(nickname || "").length * 9 + displayText.length * 16;
+
     overlayContainer.appendChild(item);
+    const measuredWidth = item.offsetWidth > 0 ? item.offsetWidth : estimatedWidth;
+    const speedPxPerSec = isReaction ? 185 : 165;
+    const travelPx = stageWidth + measuredWidth + 56;
+    const durationMs = reducedMotion
+      ? 4500
+      : Math.max(4200, Math.round((travelPx / speedPxPerSec) * 1000));
+    const holdMs = reducedMotion
+      ? durationMs + 250
+      : Math.max(1200, Math.ceil(((measuredWidth + 64) / speedPxPerSec) * 1000));
+
+    const lane = pickDanmakuLane(holdMs);
+    const topPx = 56 + lane * 42;
+
+    item.style.top = `${topPx}px`;
+    item.style.setProperty("--wt-dm-from", `${stageWidth + 24}px`);
+    item.style.setProperty("--wt-dm-to", `${-(measuredWidth + 32)}px`);
+    item.style.setProperty("--wt-dm-dur", `${(durationMs / 1000).toFixed(2)}s`);
 
     const timer = setTimeout(() => {
       activeTimers.delete(timer);
@@ -958,8 +991,14 @@ export function activate(ctx) {
         if (typeof saved.autoLoadStream === "boolean") {
           state.autoLoadStream = saved.autoLoadStream;
         }
+        if (typeof saved.autoShareOnSwitch === "boolean") {
+          state.autoShareOnSwitch = saved.autoShareOnSwitch;
+        }
         if (typeof saved.showRoomDanmaku === "boolean") {
           state.showRoomDanmaku = saved.showRoomDanmaku;
+        }
+        if (typeof saved.preferredShareHost === "string") {
+          state.preferredShareHost = saved.preferredShareHost;
         }
       }
     } catch {
@@ -976,7 +1015,9 @@ export function activate(ctx) {
         serverToken: state.serverToken,
         nickname: state.nickname,
         autoLoadStream: state.autoLoadStream,
+        autoShareOnSwitch: state.autoShareOnSwitch,
         showRoomDanmaku: state.showRoomDanmaku,
+        preferredShareHost: state.preferredShareHost,
       });
     } catch {
       // Ignore storage errors.
@@ -1056,10 +1097,17 @@ export function activate(ctx) {
 
   async function loadSharedStream(streamUrl, mediaTitle, force = false) {
     if (!streamUrl || !ctx.mpv) return;
-    if (!force && state.lastLoadedRemoteUrl === streamUrl) return;
-    state.lastLoadedRemoteUrl = streamUrl;
+    const cleanUrl = String(streamUrl).trim();
+    // Client-side defense-in-depth: strictly allow http(s) streams only (block file:// or UNC paths).
+    if (!/^https?:\/\//i.test(cleanUrl) || /[\u0000-\u001f]/.test(cleanUrl)) {
+      if (ctx.ui && ctx.ui.showToast) {
+        ctx.ui.showToast(tr("toast.invalidOnlineUrl"), "warning");
+      }
+      return;
+    }
+    if (!force && state.lastLoadedRemoteUrl === cleanUrl) return;
 
-    const onlineCheck = normalizeOnlineShareUrl(streamUrl);
+    const onlineCheck = normalizeOnlineShareUrl(cleanUrl);
     const isResolvableOnline =
       onlineCheck.ok &&
       !isLocalHttpShareUrl(onlineCheck.url) &&
@@ -1069,33 +1117,52 @@ export function activate(ctx) {
       ctx.ui.showToast(tr("share.resolving"), "info");
     }
 
-    if (typeof ctx.mpv.openMedia === "function") {
-      await ctx.mpv.openMedia(streamUrl, { title: mediaTitle || undefined });
-    } else if (typeof ctx.mpv.openUrl === "function") {
-      await ctx.mpv.openUrl(streamUrl, {}, undefined, mediaTitle || undefined);
-    }
+    try {
+      if (typeof ctx.mpv.openMedia === "function") {
+        await ctx.mpv.openMedia(cleanUrl, { title: mediaTitle || undefined });
+      } else if (typeof ctx.mpv.openUrl === "function") {
+        await ctx.mpv.openUrl(cleanUrl, {}, undefined, mediaTitle || undefined);
+      }
+      // Record dedup marker strictly AFTER successful open so failed loads can be retried cleanly.
+      state.lastLoadedRemoteUrl = cleanUrl;
 
-    if (!isResolvableOnline && ctx.ui && ctx.ui.showToast) {
-      ctx.ui.showToast(tr("share.loaded"), "success");
-    }
+      if (!isResolvableOnline && ctx.ui && ctx.ui.showToast) {
+        ctx.ui.showToast(tr("share.loaded"), "success");
+      }
 
-    // Re-align guest to the latest host timeline once online resolution finishes.
-    if (!state.isHost && state.lastRemoteSync) {
-      const syncTimer = setTimeout(() => {
-        activeTimers.delete(syncTimer);
-        if (!state.isHost && state.lastRemoteSync) {
-          void applyRemotePlayback(state.lastRemoteSync);
-        }
-      }, 650);
-      activeTimers.add(syncTimer);
+      // Re-align guest to the latest host timeline once online resolution finishes.
+      if (!state.isHost && state.lastRemoteSync) {
+        const syncTimer = setTimeout(() => {
+          activeTimers.delete(syncTimer);
+          if (!state.isHost && state.lastRemoteSync) {
+            void applyRemotePlayback(state.lastRemoteSync);
+          }
+        }, 650);
+        activeTimers.add(syncTimer);
+      }
+    } catch (err) {
+      state.lastLoadedRemoteUrl = "";
+      if (ctx.ui && ctx.ui.showToast) {
+        ctx.ui.showToast(
+          tr("toast.loadSharedFailed", {
+            message: String((err && err.message) || err || "Unknown error"),
+          }),
+          "error",
+        );
+      }
     }
   }
 
-  async function broadcastOnlineVideo(rawUrl, explicitTitle = "", alsoOpenOnHost = false) {
+  async function broadcastOnlineVideo(
+    rawUrl,
+    explicitTitle = "",
+    alsoOpenOnHost = false,
+    isAutoFollow = false,
+  ) {
     if (state.status !== "connected" || !state.isHost) return;
     const check = normalizeOnlineShareUrl(rawUrl);
     if (!check.ok) {
-      if (ctx.ui && ctx.ui.showToast) {
+      if (!isAutoFollow && ctx.ui && ctx.ui.showToast) {
         ctx.ui.showToast(tr("toast.invalidOnlineUrl"), "warning");
       }
       return;
@@ -1103,10 +1170,18 @@ export function activate(ctx) {
 
     const title = explicitTitle || check.url;
     state.broadcastedStreamUrl = check.url;
-    state.onlineUrlDraft = "";
+    state.lastAutoSharedKey = `online:${check.url}`;
+    if (!isAutoFollow) {
+      state.onlineUrlDraft = "";
+    }
     await wsSend(encodeSetStream({ streamUrl: check.url, mediaTitle: title }));
     if (ctx.ui && ctx.ui.showToast) {
-      ctx.ui.showToast(tr("share.onlineBroadcasted"), "success");
+      ctx.ui.showToast(
+        isAutoFollow
+          ? tr("share.autoShared", { title })
+          : tr("share.onlineBroadcasted"),
+        isAutoFollow ? "info" : "success",
+      );
     }
 
     if (alsoOpenOnHost && ctx.mpv) {
@@ -1157,6 +1232,8 @@ export function activate(ctx) {
           await loadSharedStream(state.remoteStreamUrl, state.remoteMediaTitle);
         } else if (state.lastRemoteSync && !state.isHost) {
           await applyRemotePlayback(state.lastRemoteSync);
+        } else if (state.isHost && state.autoShareOnSwitch && !state.remoteStreamUrl) {
+          void maybeAutoShareCurrentMedia();
         }
         notifyUI();
         break;
@@ -1282,6 +1359,7 @@ export function activate(ctx) {
     state.remoteStreamUrl = "";
     state.remoteMediaTitle = "";
     state.broadcastedStreamUrl = "";
+    state.lastAutoSharedKey = "";
     state.lastLoadedRemoteUrl = "";
     state.lastRemoteSync = null;
     state.lastDriftSec = 0;
@@ -1376,10 +1454,10 @@ export function activate(ctx) {
     }
   }
 
-  async function startLocalShare() {
+  async function startLocalShare(isAutoFollow = false) {
     const filePath = state.telemetry.path;
     if (!filePath || /^https?:\/\//i.test(filePath)) {
-      if (ctx.ui && ctx.ui.showToast) {
+      if (!isAutoFollow && ctx.ui && ctx.ui.showToast) {
         ctx.ui.showToast(tr("share.noFile"), "warning");
       }
       return;
@@ -1391,19 +1469,80 @@ export function activate(ctx) {
       }
       const info = await ctx.httpShare.start(filePath);
       state.activeShare = info;
+      state.lastAutoSharedKey = `local:${filePath}`;
       const allUrls = Array.isArray(info.urls) ? [...info.urls] : [];
       if (info.local_url && !allUrls.includes(info.local_url)) {
         allUrls.push(info.local_url);
       }
       state.activeShare.allUrls = allUrls;
-      state.selectedShareUrl = pickPreferredShareUrl(allUrls, "overlay");
+      const preferredMatch = state.preferredShareHost
+        ? allUrls.find((u) => classifyShareUrl(u).host === state.preferredShareHost)
+        : "";
+      state.selectedShareUrl = preferredMatch || pickPreferredShareUrl(allUrls, "overlay");
       notifyUI();
       if (state.status === "connected" && state.isHost && state.selectedShareUrl) {
-        await broadcastSelectedShare();
+        state.broadcastedStreamUrl = state.selectedShareUrl;
+        const shareTitle =
+          state.telemetry.mediaTitle ||
+          (state.activeShare && state.activeShare.filename) ||
+          "";
+        await wsSend(
+          encodeSetStream({
+            streamUrl: state.selectedShareUrl,
+            mediaTitle: shareTitle,
+          }),
+        );
+        if (ctx.ui && ctx.ui.showToast) {
+          ctx.ui.showToast(
+            isAutoFollow
+              ? tr("share.autoShared", { title: shareTitle || "video" })
+              : tr("share.broadcasted"),
+            isAutoFollow ? "info" : "success",
+          );
+        }
       }
     } catch (err) {
       if (ctx.ui && ctx.ui.showToast) {
         ctx.ui.showToast(String((err && err.message) || err), "error");
+      }
+    }
+  }
+
+  async function maybeAutoShareCurrentMedia() {
+    if (
+      state.status !== "connected" ||
+      !state.isHost ||
+      !state.autoShareOnSwitch ||
+      autoShareInFlight
+    ) {
+      return;
+    }
+    const currentOnline = getCurrentOnlineSource();
+    if (currentOnline) {
+      const key = `online:${currentOnline.url}`;
+      if (key === state.lastAutoSharedKey || currentOnline.url === state.broadcastedStreamUrl) {
+        return;
+      }
+      autoShareInFlight = true;
+      try {
+        await broadcastOnlineVideo(currentOnline.url, currentOnline.title, false, true);
+      } finally {
+        autoShareInFlight = false;
+      }
+      return;
+    }
+
+    const filePath = state.telemetry.path;
+    if (filePath && !/^https?:\/\//i.test(filePath)) {
+      const key = `local:${filePath}`;
+      if (key === state.lastAutoSharedKey) {
+        return;
+      }
+      autoShareInFlight = true;
+      try {
+        await startLocalShare(true);
+      } finally {
+        autoShareInFlight = false;
       }
     }
   }
@@ -1755,6 +1894,26 @@ export function activate(ctx) {
       });
 
       shareCard.appendChild(
+        el("label", { className: "wt-switch-row" }, [
+          el("span", { textContent: tr("field.autoShareOnSwitch") }),
+          el("input", {
+            type: "checkbox",
+            role: "switch",
+            className: "wt-switch",
+            checked: state.autoShareOnSwitch,
+            onChange: (e) => {
+              state.autoShareOnSwitch = Boolean(e.target.checked);
+              void savePrefs();
+              if (state.autoShareOnSwitch) {
+                void maybeAutoShareCurrentMedia();
+              }
+              notifyUI();
+            },
+          }),
+        ]),
+      );
+
+      shareCard.appendChild(
         el("div", { className: "wt-row" }, [
           onlineInput,
           el("button", {
@@ -1799,6 +1958,8 @@ export function activate(ctx) {
                   "data-selected": state.selectedShareUrl === url ? "true" : "false",
                   onClick: () => {
                     state.selectedShareUrl = url;
+                    state.preferredShareHost = cls.host || "";
+                    void savePrefs();
                     notifyUI();
                   },
                 },
@@ -2209,6 +2370,9 @@ export function activate(ctx) {
           if (state.status === "connected" && state.isHost) {
             if (prevPath !== sample.path) {
               notifyUI();
+              if (sample.path) {
+                void maybeAutoShareCurrentMedia();
+              }
             }
             const change = syncGuard.detectLocalChange(sample, Date.now());
             if (change) {

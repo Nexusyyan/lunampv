@@ -17,6 +17,7 @@
   "field.passcode": "房间密码（可选）",
   "field.passcodePlaceholder": "留空则不设密码",
   "field.autoLoad": "自动解析并打开房主分享的视频",
+  "field.autoShareOnSwitch": "切集自动同步分享给全房间",
   "field.roomDanmaku": "画面弹幕飘屏",
   "field.onlineUrlPlaceholder": "粘贴 B 站 / YouTube 链接或 BV 号",
   "btn.connect": "连接房间",
@@ -54,6 +55,7 @@
   "share.broadcasted": "已将视频流地址推送至房间",
   "share.onlineDetected": "当前在线视频",
   "share.onlineBroadcasted": "已向全房间广播在线视频，成员将自动解析打开",
+  "share.autoShared": "已自动同步下一集给全房间：{title}",
   "share.resolving": "正在自动解析房主分享的视频...",
   "share.loaded": "已加载共享视频流",
   "members.empty": "连接房间后可查看成员列表。",
@@ -71,5 +73,6 @@
   "toast.invalidOnlineUrl": "请输入有效的 http(s) 链接或 B 站 BV 号",
   "toast.invalidRoom": "房间号需为 3-32 位字母或数字",
   "toast.hostTransferred": "房主权限已转移",
+  "toast.loadSharedFailed": "打开共享视频失败：{message}",
   "toast.defaultsSaved": "一起看默认配置已保存"
 }

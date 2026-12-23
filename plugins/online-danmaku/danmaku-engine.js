@@ -451,7 +451,7 @@ export class DanmakuCanvasRenderer {
     return this.mediaTime;
   }
 
-  syncPlayback({ timePos, paused, rate, idle, eof }) {
+  syncPlayback({ timePos, paused, rate, idle, eof, capturedAtMs = 0 }) {
     const now = this.nowFn();
     const prevClock = this.getInterpolatedTime(now);
     const nextPos =
@@ -545,9 +545,14 @@ export class DanmakuCanvasRenderer {
       }
     }
 
-    // Phase-locked loop with deadband: never snap mediaTime or touch lastClockMs during
-    // continuous playback so rAF vsync deltas stay strictly monotonic and jitter-free.
-    const estimatedLivePos = nextPos + 0.05 * nextRate;
+    // Phase-locked loop with deadband: extrapolate true position using telemetry capturedAtMs
+    // when available so variable snapshot latency never causes periodic PLL rate jitter.
+    const capturedMs = Number(capturedAtMs) || 0;
+    const sampleAgeSec =
+      capturedMs > 0
+        ? Math.max(0, Math.min(0.4, (Date.now() - capturedMs) / 1000))
+        : 0.05;
+    const estimatedLivePos = nextPos + sampleAgeSec * nextRate;
     const err = estimatedLivePos - prevClock;
     if (Math.abs(err) <= 0.18) {
       this.rateCorrection = 1.0;

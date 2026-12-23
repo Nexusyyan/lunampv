@@ -1109,6 +1109,19 @@ export function activate(ctx) {
         const nextVf = buildVapourSynthVf("off", null, currentVf);
         if (ctx.mpv && ctx.mpv.setProperty) {
           await ctx.mpv.setProperty("vf", nextVf);
+          if (state.savedVsSync) {
+            try {
+              if (state.savedVsSync.videoSync !== null) {
+                await ctx.mpv.setProperty("video-sync", state.savedVsSync.videoSync);
+              }
+              if (state.savedVsSync.interpolation !== null) {
+                await ctx.mpv.setProperty("interpolation", state.savedVsSync.interpolation);
+              }
+            } catch {
+              // Best-effort restore of previous sync properties.
+            }
+            state.savedVsSync = null;
+          }
         }
         state.vsMode = "off";
         state.activeVpyPath = "";
@@ -1144,6 +1157,19 @@ export function activate(ctx) {
 
       const nextVf = buildVapourSynthVf(modeId, scriptPath, currentVf);
       if (ctx.mpv && ctx.mpv.setProperty) {
+        // Save prior sync/interpolation properties once before overriding for VapourSynth.
+        if (!state.savedVsSync && typeof ctx.mpv.getProperty === "function") {
+          try {
+            const prevSync = await ctx.mpv.getProperty("video-sync");
+            const prevInterp = await ctx.mpv.getProperty("interpolation");
+            state.savedVsSync = {
+              videoSync: typeof prevSync === "string" ? prevSync : null,
+              interpolation: typeof prevInterp === "boolean" ? prevInterp : null,
+            };
+          } catch {
+            state.savedVsSync = null;
+          }
+        }
         // Align with 0-drop VapourSynth pipeline: lock audio sync and disable built-in interpolation
         // so display-resample never fights MVTools frame pacing.
         try {
@@ -1152,7 +1178,24 @@ export function activate(ctx) {
         } catch {
           // Best-effort sync hygiene on runtimes where properties may be read-only.
         }
-        await ctx.mpv.setProperty("vf", nextVf);
+        try {
+          await ctx.mpv.setProperty("vf", nextVf);
+        } catch (vfErr) {
+          if (state.savedVsSync) {
+            try {
+              if (state.savedVsSync.videoSync !== null) {
+                await ctx.mpv.setProperty("video-sync", state.savedVsSync.videoSync);
+              }
+              if (state.savedVsSync.interpolation !== null) {
+                await ctx.mpv.setProperty("interpolation", state.savedVsSync.interpolation);
+              }
+            } catch {
+              // Ignore restore error.
+            }
+            state.savedVsSync = null;
+          }
+          throw vfErr;
+        }
       }
       state.vsMode = modeId;
       state.activeVpyPath = scriptPath;
