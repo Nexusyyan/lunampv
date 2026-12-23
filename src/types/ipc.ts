@@ -15,6 +15,8 @@ export interface AppSettings {
   glass_mode: GlassMode;
   auto_hide_ms: number;
   watch_later_enabled: boolean;
+  auto_play_next?: boolean;
+  auto_scan_folder?: boolean;
   hwdec: string;
   gpu_api: string;
   screenshot_dir: string | null;
@@ -76,6 +78,7 @@ export interface MpvTelemetry {
   eof_reached: boolean;
   idle_active: boolean;
   path: string;
+  captured_at_ms?: number;
   last_error?: string | null;
 }
 
@@ -186,9 +189,12 @@ export interface PlaylistItem {
   duration: number | null;
 }
 
+export type PlaylistRepeatMode = "off" | "all" | "one";
+
 export interface PlaylistState {
   items: PlaylistItem[];
   current_index: number | null;
+  repeat_mode?: PlaylistRepeatMode;
 }
 
 export interface PlatformInfo {

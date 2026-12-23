@@ -44,6 +44,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   glass_mode: "css",
   auto_hide_ms: 2400,
   watch_later_enabled: true,
+  auto_play_next: true,
+  auto_scan_folder: true,
   hwdec: "auto-copy",
   gpu_api: "auto",
   screenshot_dir: null,
@@ -1081,6 +1083,20 @@ export const ipc = {
     return "/demo/Nocturne_Orbital_4K_HDR10.mkv";
   },
 
+  async appPickMediaFiles(): Promise<string[]> {
+    if (isTauriRuntime()) {
+      return invoke<string[]>("app_pick_media_files");
+    }
+    return ["/demo/Nocturne_Orbital_EP01.mkv", "/demo/Nocturne_Orbital_EP02.mkv"];
+  },
+
+  async appPickMediaFolder(): Promise<string | null> {
+    if (isTauriRuntime()) {
+      return invoke<string | null>("app_pick_media_folder");
+    }
+    return "/demo";
+  },
+
   async appPickSubtitleFile(): Promise<string | null> {
     if (isTauriRuntime()) {
       return invoke<string | null>("app_pick_subtitle_file");
@@ -1185,6 +1201,7 @@ export const ipc = {
     return {
       items: previewStore.playlist.items.map((item) => ({ ...item })),
       current_index: previewStore.playlist.current_index,
+      repeat_mode: previewStore.playlist.repeat_mode ?? "off",
     };
   },
 
@@ -1195,8 +1212,23 @@ export const ipc = {
     previewStore.playlist = {
       items: state.items.map((item) => ({ ...item })),
       current_index: state.current_index,
+      repeat_mode: state.repeat_mode ?? "off",
     };
     return this.playlistGet();
+  },
+
+  async playlistScanSiblings(path: string): Promise<string[]> {
+    if (isTauriRuntime()) {
+      return invoke<string[]>("playlist_scan_siblings", { path });
+    }
+    return [path];
+  },
+
+  async playlistExpandPaths(paths: string[]): Promise<string[]> {
+    if (isTauriRuntime()) {
+      return invoke<string[]>("playlist_expand_paths", { paths });
+    }
+    return paths;
   },
 
   // plugin host commands

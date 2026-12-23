@@ -6,6 +6,8 @@ import {
   formatShortAudioCodec,
   formatShortContainer,
   formatShortVideoCodec,
+  formatVfSummary,
+  parseShaderNames,
 } from "../components/MediaInfoOverlay";
 import { I18nProvider } from "../lib/i18n";
 import { DEFAULT_SETTINGS, EMPTY_TELEMETRY, ipc, resetPreviewStoreForTest } from "../lib/ipc";
@@ -327,7 +329,7 @@ describe("core UI views", () => {
     // Keymaps tab renders macOS symbols
     fireEvent.click(screen.getByText("Keymaps"));
     expect(screen.getByText("Shortcut preset")).toBeInTheDocument();
-    expect(screen.getByText("\u2423")).toBeInTheDocument();
+    expect(screen.getByText("Space")).toBeInTheDocument();
     expect(screen.getByText("\u2318 O")).toBeInTheDocument();
     fireEvent.click(screen.getByText("PotPlayer (Classic)"));
     expect(onUpdateSettings).toHaveBeenCalledWith({ keymap_preset: "potplayer" });
@@ -720,11 +722,11 @@ describe("core UI views", () => {
 
     fireEvent.keyDown(window, { key: "F2", code: "F2" });
     expect(onUpdateSettings).toHaveBeenCalledWith({
-      custom_keymaps: { toggleStats: "F2" },
+      custom_keymaps: { "iina:toggleStats": "F2" },
     });
   });
 
-  it("renders concise video/audio codec and container labels in MediaInfoOverlay without truncation", async () => {
+  it("renders concise video/audio codec, container, and Windows shader/VF paths cleanly", async () => {
     expect(formatShortVideoCodec("H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10")).toBe("H.264");
     expect(formatShortVideoCodec("H.265 / HEVC (High Efficiency Video Coding)")).toBe("HEVC");
     expect(formatShortVideoCodec("Alliance for Open Media AV1")).toBe("AV1");
@@ -732,6 +734,22 @@ describe("core UI views", () => {
     expect(formatShortAudioCodec("ATSC A/52B (AC-3, E-AC-3)")).toBe("E-AC-3");
     expect(formatShortContainer("mov,mp4,m4a,3gp,3g2,mj2")).toBe("MP4/MOV");
     expect(formatShortContainer("matroska,webm")).toBe("MKV/WebM");
+
+    // Windows drive-letter shader lists and %len% VF paths must never split at "C:" or "D:".
+    expect(parseShaderNames("C:\\shaders\\a.glsl;D:\\shaders\\b.glsl")).toEqual([
+      "a.glsl",
+      "b.glsl",
+    ]);
+    expect(parseShaderNames("/Users/demo/.config/mpv/shaders/a.glsl:/tmp/b.glsl")).toEqual([
+      "a.glsl",
+      "b.glsl",
+    ]);
+    expect(
+      formatVfSummary("vapoursynth=file=%20%D:\\vs\\mvtools_60.vpy:buffered-frames=4:concurrent-frames=8")
+    ).toBe("mvtools_60.vpy");
+    expect(
+      formatVfSummary("vapoursynth=file=D\\:\\vs\\mvtools_display.vpy:buffered-frames=4")
+    ).toBe("mvtools_display.vpy");
 
     const statsSpy = vi.spyOn(ipc, "mpvGetMediaStats").mockResolvedValue({
       file_format: "mov,mp4,m4a,3gp,3g2,mj2",
@@ -767,13 +785,14 @@ describe("core UI views", () => {
       vo_delayed: 0,
       mistimed_frames: 0,
       cache_duration: 57.5,
-      cache_fw_bytes: 0,
+      cache_fw_bytes: 32 * 1024 * 1024,
       cache_buffering_state: 100,
       paused_for_cache: false,
       glsl_shaders: "",
-      vf: "vapoursynth=file=mvtools_60.vpy:buffered-frames=4:concurrent-frames=8",
+      vf: "vapoursynth=file=%20%D:\\vs\\mvtools_60.vpy:buffered-frames=4:concurrent-frames=8",
     });
 
+    const onClose = vi.fn();
     render(
       wrap(
         <MediaInfoOverlay
@@ -785,7 +804,7 @@ describe("core UI views", () => {
           }}
           canonicalSourceUrl="https://example.com/4k"
           shortcutLabel="Shift+I"
-          onClose={vi.fn()}
+          onClose={onClose}
         />
       )
     );
@@ -804,8 +823,13 @@ describe("core UI views", () => {
       "title",
       "AAC (Advanced Audio Coding) / 2ch / 44.1 kHz / 145 kbps"
     );
-    const cacheValue = screen.getByText("MP4/MOV / 57.5s");
-    expect(cacheValue).toHaveAttribute("title", "mov,mp4,m4a,3gp,3g2,mj2 / 57.5s");
+    expect(screen.getByText("MP4/MOV")).toHaveAttribute("title", "mov,mp4,m4a,3gp,3g2,mj2");
+    expect(screen.getByText("57.5s (32.0 MB)")).toBeInTheDocument();
+    expect(screen.getByText("mvtools_60.vpy")).toBeInTheDocument();
+
+    // Pressing Escape dismisses the Media Info overlay.
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
 
     statsSpy.mockRestore();
   });

@@ -4,7 +4,7 @@ import { ToastHost, type ToastItem } from "./components/ui/ToastHost";
 import { basenameFromPath, formatOffsetSeconds, formatSpeed, isSubtitlePath } from "./lib/format";
 import { I18nProvider, useI18n } from "./lib/i18n";
 import { DEFAULT_SETTINGS, EMPTY_TELEMETRY, ipc, isTauriRuntime } from "./lib/ipc";
-import { isEditableTarget, matchKeymapAction } from "./lib/keymaps";
+import { isEditableTarget, isRepeatableAction, matchKeymapAction } from "./lib/keymaps";
 import { PluginRuntime } from "./lib/plugin-runtime";
 import { ThemeProvider, useTheme } from "./lib/theme";
 import type {
@@ -177,7 +177,11 @@ function MainAppWorkspace({
   const [tracks, setTracks] = useState<TrackInfo[]>([]);
   const [chapters, setChapters] = useState<ChapterInfo[]>([]);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
-  const [playlist, setPlaylist] = useState<PlaylistState>({ items: [], current_index: null });
+  const [playlist, setPlaylist] = useState<PlaylistState>({
+    items: [],
+    current_index: null,
+    repeat_mode: "off",
+  });
   const [plugins, setPlugins] = useState<PluginRecord[]>([]);
   const [fullscreen, setFullscreen] = useState(false);
   const [nativeDragOver, setNativeDragOver] = useState(false);
@@ -212,6 +216,12 @@ function MainAppWorkspace({
   const subVisibleRef = useRef(true);
   const telemetryRef = useRef<MpvTelemetry>(EMPTY_TELEMETRY);
   telemetryRef.current = telemetry;
+  const playlistRef = useRef<PlaylistState>(playlist);
+  playlistRef.current = playlist;
+  const settingsRef = useRef<AppSettings>(settings);
+  settingsRef.current = settings;
+  const eofHandledKeyRef = useRef("");
+  const autoAdvanceLockRef = useRef(false);
   const bootstrappedRef = useRef(false);
   const showToastRef = useRef<(message: string, tone?: ToastTone, group?: string) => void>(
     () => {}
@@ -479,10 +489,15 @@ function MainAppWorkspace({
   }, [settings.watch_later_enabled, refreshHistory]);
 
   const openMediaFile = useCallback(
-    async (filePath: string, startTime?: number) => {
+    async (
+      filePath: string,
+      startTime?: number,
+      options?: { skipSiblingScan?: boolean; playlistIndex?: number }
+    ) => {
       try {
         await saveCurrentProgress();
         canonicalMediaSourceRef.current = null;
+        eofHandledKeyRef.current = "";
         setHomePluginSlotId(null);
         setStage("cinema");
         metadataLoadedPathRef.current = "";
@@ -496,21 +511,63 @@ function MainAppWorkspace({
         lastMediaPathRef.current = tel.path || filePath;
         await refreshMediaMetadata(tel.path || filePath);
 
-        // Sync playlist entry cleanly
+        // Sync playlist entry cleanly (auto-scan sibling folder episodes when enabled).
         const currentPlaylist = await ipc.playlistGet();
-        const existingIdx = currentPlaylist.items.findIndex((item) => item.path === filePath);
+        const existingIdx =
+          typeof options?.playlistIndex === "number" &&
+          currentPlaylist.items[options.playlistIndex]?.path === filePath
+            ? options.playlistIndex
+            : currentPlaylist.items.findIndex((item) => item.path === filePath);
+
         if (existingIdx >= 0) {
+          const nextItems = currentPlaylist.items.map((item, idx) =>
+            idx === existingIdx && tel.duration > 0 ? { ...item, duration: tel.duration } : item
+          );
           const nextState = await ipc.playlistSet({
             ...currentPlaylist,
+            items: nextItems,
             current_index: existingIdx,
           });
           setPlaylist(nextState);
+        } else if (!options?.skipSiblingScan && (settingsRef.current.auto_scan_folder ?? true)) {
+          let siblings: string[] = [];
+          try {
+            siblings = await ipc.playlistScanSiblings(filePath);
+          } catch {
+            siblings = [];
+          }
+          if (siblings.length > 1) {
+            const targetIdx = Math.max(0, siblings.indexOf(filePath));
+            const nextItems = siblings.map((p, idx) => ({
+              path: p,
+              title: basenameFromPath(p),
+              duration: idx === targetIdx && tel.duration > 0 ? tel.duration : null,
+            }));
+            const nextState = await ipc.playlistSet({
+              ...currentPlaylist,
+              items: nextItems,
+              current_index: targetIdx,
+            });
+            setPlaylist(nextState);
+          } else {
+            const nextItems = [
+              ...currentPlaylist.items,
+              { path: filePath, title: basenameFromPath(filePath), duration: tel.duration || null },
+            ];
+            const nextState = await ipc.playlistSet({
+              ...currentPlaylist,
+              items: nextItems,
+              current_index: nextItems.length - 1,
+            });
+            setPlaylist(nextState);
+          }
         } else {
           const nextItems = [
             ...currentPlaylist.items,
             { path: filePath, title: basenameFromPath(filePath), duration: tel.duration || null },
           ];
           const nextState = await ipc.playlistSet({
+            ...currentPlaylist,
             items: nextItems,
             current_index: nextItems.length - 1,
           });
@@ -532,6 +589,16 @@ function MainAppWorkspace({
     async (url: string, startTime?: number, title?: string) => {
       try {
         await saveCurrentProgress();
+        eofHandledKeyRef.current = "";
+        const currentPlaylist = playlistRef.current;
+        const matchedIdx = currentPlaylist.items.findIndex((item) => item.path === url);
+        if (matchedIdx >= 0 && currentPlaylist.current_index !== matchedIdx) {
+          const synced = await ipc.playlistSet({
+            ...currentPlaylist,
+            current_index: matchedIdx,
+          });
+          setPlaylist(synced);
+        }
         const handledByPlugin = await runtime.tryResolveUrl(url, { startTime });
         if (handledByPlugin) {
           return;
@@ -561,6 +628,119 @@ function MainAppWorkspace({
     [saveCurrentProgress, setStage, runtime, refreshMediaMetadata, showToast, t]
   );
   openMediaUrlRef.current = openMediaUrl;
+
+  const playPlaylistIndex = useCallback(
+    async (index: number, announceAutoNext = false) => {
+      const current = playlistRef.current;
+      const target = current.items[index];
+      if (!target) return;
+      const synced = await ipc.playlistSet({
+        ...current,
+        current_index: index,
+      });
+      setPlaylist(synced);
+      if (announceAutoNext) {
+        showToast(
+          t("stage.toastAutoNext", {
+            index: index + 1,
+            total: synced.items.length,
+            title: target.title,
+          }),
+          "info",
+          "playlist-nav"
+        );
+      }
+      if (/^https?:\/\//i.test(target.path)) {
+        await openMediaUrl(target.path, 0, target.title);
+      } else {
+        await openMediaFile(target.path, 0, { skipSiblingScan: true, playlistIndex: index });
+      }
+    },
+    [openMediaFile, openMediaUrl, showToast, t]
+  );
+
+  const handleOpenMediaPaths = useCallback(
+    async (rawPaths: string[]) => {
+      if (!rawPaths || rawPaths.length === 0) return;
+      if (rawPaths.length === 1 && isSubtitlePath(rawPaths[0]) && stageRef.current === "cinema") {
+        await ipc.mpvAddSubtitle(rawPaths[0]);
+        await refreshMediaMetadata();
+        showToast(t("stage.toastSubLoaded", { name: basenameFromPath(rawPaths[0]) }), "success");
+        return;
+      }
+      let expanded: string[] = [];
+      try {
+        expanded = await ipc.playlistExpandPaths(rawPaths);
+      } catch {
+        expanded = rawPaths.filter((p) => !isSubtitlePath(p));
+      }
+      if (expanded.length === 0) return;
+      if (expanded.length === 1) {
+        await openMediaFile(expanded[0]);
+        return;
+      }
+      const nextState = await ipc.playlistSet({
+        items: expanded.map((p) => ({
+          path: p,
+          title: basenameFromPath(p),
+          duration: null,
+        })),
+        current_index: 0,
+        repeat_mode: playlistRef.current.repeat_mode ?? "off",
+      });
+      setPlaylist(nextState);
+      showToast(t("stage.toastAddedPlaylist", { count: expanded.length }), "success");
+      await openMediaFile(expanded[0], undefined, { skipSiblingScan: true, playlistIndex: 0 });
+    },
+    [openMediaFile, refreshMediaMetadata, showToast, t]
+  );
+
+  const handlePrevTrack = useCallback(async () => {
+    const pl = playlistRef.current;
+    if (pl.items.length <= 1) return;
+    const curr = pl.current_index ?? 0;
+    const repeat = pl.repeat_mode ?? "off";
+    let prevIdx = curr - 1;
+    if (prevIdx < 0) {
+      if (repeat === "all") {
+        prevIdx = pl.items.length - 1;
+      } else {
+        return;
+      }
+    }
+    await playPlaylistIndex(prevIdx, false);
+  }, [playPlaylistIndex]);
+
+  const handleNextTrack = useCallback(
+    async (autoTriggered = false) => {
+      const pl = playlistRef.current;
+      const repeat = pl.repeat_mode ?? "off";
+      if (autoTriggered && repeat === "one") {
+        await ipc.mpvSetProperty("time-pos", 0);
+        await ipc.mpvSetProperty("pause", false);
+        eofHandledKeyRef.current = "";
+        return;
+      }
+      if (pl.items.length === 0) return;
+      const curr = pl.current_index ?? 0;
+      let nextIdx = curr + 1;
+      if (nextIdx >= pl.items.length) {
+        if (repeat === "all" && pl.items.length > 0) {
+          nextIdx = 0;
+        } else {
+          if (!autoTriggered) {
+            showToast(t("stage.toastPlaylistEnd"), "info", "playlist-nav");
+          }
+          return;
+        }
+      }
+      await playPlaylistIndex(nextIdx, autoTriggered);
+    },
+    [playPlaylistIndex, showToast, t]
+  );
+
+  const handleNextTrackRef = useRef(handleNextTrack);
+  handleNextTrackRef.current = handleNextTrack;
 
   const handlePickMediaFile = useCallback(async () => {
     try {
@@ -686,12 +866,7 @@ function MainAppWorkspace({
             setNativeDragOver(false);
             const paths = event.payload.paths;
             if (!paths || paths.length === 0) return;
-            const first = paths[0];
-            if (isSubtitlePath(first) && stage === "cinema") {
-              void handleLoadSubtitle(first);
-            } else {
-              void openMediaFile(first);
-            }
+            void handleOpenMediaPaths(paths);
           }
         })
         .then((u) => unlisteners.push(u))
@@ -701,7 +876,7 @@ function MainAppWorkspace({
     return () => {
       for (const u of unlisteners) u();
     };
-  }, [openMediaFile, handlePickMediaFile, handleLoadSubtitle, runtime, stage]);
+  }, [openMediaFile, handleOpenMediaPaths, handlePickMediaFile, handleLoadSubtitle, runtime, stage]);
 
   // Telemetry refresh strictly while in Cinema Playback Stage (ZERO idle timers on Launch Home)
   useEffect(() => {
@@ -717,6 +892,7 @@ function MainAppWorkspace({
           lastMediaPathRef.current = next.path;
           metadataLoadedPathRef.current = "";
           metadataRetryCountRef.current = 0;
+          eofHandledKeyRef.current = "";
           await refreshMediaMetadata(next.path);
         } else if (
           !next.idle_active &&
@@ -727,6 +903,27 @@ function MainAppWorkspace({
         ) {
           metadataRetryCountRef.current += 1;
           await refreshMediaMetadata(next.path);
+        }
+
+        // Seamless auto-play next episode when EOF is reached (with keep-open=yes).
+        if (
+          next.eof_reached &&
+          !next.idle_active &&
+          next.duration > 1 &&
+          (settingsRef.current.auto_play_next ?? true)
+        ) {
+          const eofKey = `${next.path}#${playlistRef.current.current_index ?? -1}`;
+          if (eofHandledKeyRef.current !== eofKey && !autoAdvanceLockRef.current) {
+            eofHandledKeyRef.current = eofKey;
+            autoAdvanceLockRef.current = true;
+            try {
+              await handleNextTrackRef.current(true);
+            } finally {
+              autoAdvanceLockRef.current = false;
+            }
+          }
+        } else if (!next.eof_reached) {
+          eofHandledKeyRef.current = "";
         }
       } catch {
         // Ignore transient poll errors
@@ -935,7 +1132,11 @@ function MainAppWorkspace({
         .then(() => {
           showToast(t("stage.toastCopiedSource"), "info");
         })
-        .catch(() => {});
+        .catch(() => {
+          showToast(t("stage.toastCopyFailed"), "warning");
+        });
+    } else {
+      showToast(t("stage.toastCopyFailed"), "warning");
     }
   }, [getCanonicalSourceUrl, showToast, t]);
 
@@ -959,6 +1160,10 @@ function MainAppWorkspace({
         settings.custom_keymaps
       );
       if (!action) return;
+      if (event.repeat && !isRepeatableAction(action)) {
+        event.preventDefault();
+        return;
+      }
 
       if (action === "openFile") {
         event.preventDefault();
@@ -1037,6 +1242,12 @@ function MainAppWorkspace({
         case "subDelayUp":
           void handleAdjustSubDelay(0.1);
           break;
+        case "prevTrack":
+          void handlePrevTrack();
+          break;
+        case "nextTrack":
+          void handleNextTrack(false);
+          break;
         case "toggleDrawer":
           setDrawerOpen((prev) => !prev);
           break;
@@ -1063,6 +1274,8 @@ function MainAppWorkspace({
     handleSetSpeed,
     handleScreenshot,
     handleAdjustSubDelay,
+    handlePrevTrack,
+    handleNextTrack,
     refreshMediaMetadata,
     showToast,
     t,
@@ -1273,28 +1486,127 @@ function MainAppWorkspace({
           onScreenshot={() => void handleScreenshot()}
           onToggleFullscreen={() => void handleToggleFullscreen()}
           onDropMediaFile={(path) => void openMediaFile(path)}
+          onDropMediaPaths={(paths) => void handleOpenMediaPaths(paths)}
           onDropSubtitleFile={(path) => void handleLoadSubtitle(path)}
-          onPlayPlaylistIndex={(idx) => {
-            const target = playlist.items[idx];
-            if (target) {
-              void openMediaFile(target.path);
-            }
-          }}
+          onPlayPlaylistIndex={(idx) => void playPlaylistIndex(idx, false)}
+          onPrevTrack={() => void handlePrevTrack()}
+          onNextTrack={() => void handleNextTrack(false)}
           onAddPlaylistFile={() => {
-            void ipc.appPickMediaFile().then(async (picked) => {
-              if (!picked) return;
+            void ipc.appPickMediaFiles().then(async (pickedList) => {
+              if (!pickedList || pickedList.length === 0) return;
+              const existing = new Set(playlistRef.current.items.map((i) => i.path));
+              const additions = pickedList
+                .filter((p) => !existing.has(p))
+                .map((p) => ({ path: p, title: basenameFromPath(p), duration: null }));
+              if (additions.length === 0) return;
               const nextState = await ipc.playlistSet({
-                ...playlist,
-                items: [
-                  ...playlist.items,
-                  { path: picked, title: basenameFromPath(picked), duration: null },
-                ],
+                ...playlistRef.current,
+                items: [...playlistRef.current.items, ...additions],
               });
               setPlaylist(nextState);
+              showToast(t("stage.toastAddedPlaylist", { count: additions.length }), "success");
             });
           }}
+          onAddPlaylistFolder={() => {
+            void ipc.appPickMediaFolder().then(async (folder) => {
+              if (!folder) return;
+              const expanded = await ipc.playlistExpandPaths([folder]);
+              if (expanded.length === 0) return;
+              const existing = new Set(playlistRef.current.items.map((i) => i.path));
+              const additions = expanded
+                .filter((p) => !existing.has(p))
+                .map((p) => ({ path: p, title: basenameFromPath(p), duration: null }));
+              if (additions.length === 0) return;
+              const nextState = await ipc.playlistSet({
+                ...playlistRef.current,
+                items: [...playlistRef.current.items, ...additions],
+              });
+              setPlaylist(nextState);
+              showToast(t("stage.toastAddedPlaylist", { count: additions.length }), "success");
+            });
+          }}
+          onAddPlaylistUrl={(rawUrl) => {
+            const clean = rawUrl.trim();
+            if (!clean) return;
+            const normalized = /^BV[0-9A-Za-z]{8,16}$/i.test(clean)
+              ? `https://www.bilibili.com/video/${clean}`
+              : clean;
+            if (!/^https?:\/\//i.test(normalized)) {
+              showToast(t("stage.toastError", { message: "URL must start with http:// or https://" }), "warning");
+              return;
+            }
+            const existingIdx = playlistRef.current.items.findIndex((i) => i.path === normalized);
+            if (existingIdx >= 0) return;
+            void ipc
+              .playlistSet({
+                ...playlistRef.current,
+                items: [
+                  ...playlistRef.current.items,
+                  { path: normalized, title: basenameFromPath(normalized) || normalized, duration: null },
+                ],
+              })
+              .then((nextState) => {
+                setPlaylist(nextState);
+                showToast(t("stage.toastAddedPlaylist", { count: 1 }), "success");
+              });
+          }}
+          onRemovePlaylistItem={(idx) => {
+            const cur = playlistRef.current;
+            if (idx < 0 || idx >= cur.items.length) return;
+            const nextItems = cur.items.filter((_, i) => i !== idx);
+            let nextIndex = cur.current_index;
+            if (nextItems.length === 0) {
+              nextIndex = null;
+            } else if (nextIndex !== null) {
+              if (idx < nextIndex) nextIndex -= 1;
+              else if (nextIndex >= nextItems.length) nextIndex = nextItems.length - 1;
+            }
+            void ipc
+              .playlistSet({ ...cur, items: nextItems, current_index: nextIndex })
+              .then(setPlaylist);
+          }}
+          onMovePlaylistItem={(fromIdx, toIdx) => {
+            const cur = playlistRef.current;
+            if (
+              fromIdx < 0 ||
+              toIdx < 0 ||
+              fromIdx >= cur.items.length ||
+              toIdx >= cur.items.length ||
+              fromIdx === toIdx
+            ) {
+              return;
+            }
+            const nextItems = [...cur.items];
+            const [moved] = nextItems.splice(fromIdx, 1);
+            nextItems.splice(toIdx, 0, moved);
+            let nextIndex = cur.current_index;
+            if (nextIndex === fromIdx) nextIndex = toIdx;
+            else if (nextIndex !== null) {
+              if (fromIdx < nextIndex && toIdx >= nextIndex) nextIndex -= 1;
+              else if (fromIdx > nextIndex && toIdx <= nextIndex) nextIndex += 1;
+            }
+            void ipc
+              .playlistSet({ ...cur, items: nextItems, current_index: nextIndex })
+              .then(setPlaylist);
+          }}
+          onCycleRepeatMode={() => {
+            const cur = playlistRef.current;
+            const order: ("off" | "all" | "one")[] = ["off", "all", "one"];
+            const idx = order.indexOf(cur.repeat_mode ?? "off");
+            const nextMode = order[(idx + 1) % order.length];
+            void ipc.playlistSet({ ...cur, repeat_mode: nextMode }).then(setPlaylist);
+          }}
+          onToggleAutoPlayNext={(enabled) => {
+            void handleUpdateSettings({ auto_play_next: enabled });
+          }}
           onClearPlaylist={() => {
-            void ipc.playlistSet({ items: [], current_index: null }).then(setPlaylist);
+            void ipc
+              .playlistSet({
+                items: [],
+                current_index: null,
+                repeat_mode: playlistRef.current.repeat_mode ?? "off",
+              })
+              .then(setPlaylist);
           }}
           onSlotBadgeChange={handleSlotBadgeChange}
           onRefreshMetadata={() =>

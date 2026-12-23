@@ -9,12 +9,16 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import {
+  ArrowDown,
   ArrowLeft,
+  ArrowUp,
   Camera,
   Check,
   Film,
+  FolderOpen,
   FolderPlus,
   Gauge,
+  Link2,
   ListVideo,
   Maximize2,
   Minimize2,
@@ -22,7 +26,11 @@ import {
   Pause,
   Play,
   Plus,
+  Repeat,
+  Repeat1,
   Settings,
+  SkipBack,
+  SkipForward,
   Subtitles,
   Trash2,
   Volume2,
@@ -37,6 +45,7 @@ import {
   resolveSlotLabel,
 } from "../components/PluginSlotHost";
 import { Button } from "../components/ui/Button";
+import { Switch } from "../components/ui/Switch";
 import { WindowControls } from "../components/WindowControls";
 import { cn } from "../lib/cn";
 import {
@@ -103,9 +112,18 @@ interface PlaybackStageProps {
   onScreenshot: () => void;
   onToggleFullscreen: () => void;
   onDropMediaFile: (path: string) => void;
+  onDropMediaPaths?: (paths: string[]) => void;
   onDropSubtitleFile: (path: string) => void;
   onPlayPlaylistIndex: (index: number) => void;
+  onPrevTrack?: () => void;
+  onNextTrack?: () => void;
   onAddPlaylistFile: () => void;
+  onAddPlaylistFolder?: () => void;
+  onAddPlaylistUrl?: (url: string) => void;
+  onRemovePlaylistItem?: (index: number) => void;
+  onMovePlaylistItem?: (fromIndex: number, toIndex: number) => void;
+  onCycleRepeatMode?: () => void;
+  onToggleAutoPlayNext?: (enabled: boolean) => void;
   onClearPlaylist: () => void;
   onSlotBadgeChange: (slotId: string, badge: string | undefined) => void;
   onRefreshMetadata?: () => void;
@@ -149,9 +167,18 @@ export function PlaybackStage({
   onScreenshot,
   onToggleFullscreen,
   onDropMediaFile,
+  onDropMediaPaths,
   onDropSubtitleFile,
   onPlayPlaylistIndex,
+  onPrevTrack,
+  onNextTrack,
   onAddPlaylistFile,
+  onAddPlaylistFolder,
+  onAddPlaylistUrl,
+  onRemovePlaylistItem,
+  onMovePlaylistItem,
+  onCycleRepeatMode,
+  onToggleAutoPlayNext,
   onClearPlaylist,
   onSlotBadgeChange,
   onRefreshMetadata,
@@ -163,7 +190,9 @@ export function PlaybackStage({
   const [contextMenuPos, setContextMenuPos] = useState<{ x: number; y: number } | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const [isAdjustingVolume, setIsAdjustingVolume] = useState(false);
+  const [playlistUrlDraft, setPlaylistUrlDraft] = useState("");
   const volumeFadeTimerRef = useRef<number | null>(null);
+  const prevHasVideoRef = useRef(false);
 
   // Seekbar hover thumbnail preview state
   const seekBarRef = useRef<HTMLDivElement | null>(null);
@@ -186,30 +215,38 @@ export function PlaybackStage({
 
   const dragActive = isDragOver || nativeDragOver;
 
+  // Note: drawerOpen intentionally does NOT pin the bottom HUD so subtitles stay unobstructed
+  // while chatting in Watch Together or inspecting playlist/shaders.
   const shouldStayVisible =
     telemetry.pause ||
     telemetry.video_width === 0 ||
     isHoveringHud ||
-    drawerOpen ||
     activePopover !== null ||
     contextMenuPos !== null ||
     settingsOpen ||
     dragActive ||
     settings.auto_hide_ms <= 0;
 
-  const scheduleHide = useCallback(() => {
-    if (hideTimerRef.current !== null) {
-      window.clearTimeout(hideTimerRef.current);
-      hideTimerRef.current = null;
-    }
-    if (shouldStayVisible) {
-      setHudVisible(true);
-      return;
-    }
-    hideTimerRef.current = window.setTimeout(() => {
-      setHudVisible(false);
-    }, Math.max(800, settings.auto_hide_ms));
-  }, [shouldStayVisible, settings.auto_hide_ms]);
+  const scheduleHide = useCallback(
+    (overrideDelayMs?: number) => {
+      if (hideTimerRef.current !== null) {
+        window.clearTimeout(hideTimerRef.current);
+        hideTimerRef.current = null;
+      }
+      if (shouldStayVisible) {
+        setHudVisible(true);
+        return;
+      }
+      const delay =
+        typeof overrideDelayMs === "number"
+          ? Math.max(450, overrideDelayMs)
+          : Math.max(800, settings.auto_hide_ms);
+      hideTimerRef.current = window.setTimeout(() => {
+        setHudVisible(false);
+      }, delay);
+    },
+    [shouldStayVisible, settings.auto_hide_ms]
+  );
 
   const wakeHud = useCallback(() => {
     setHudVisible(true);
@@ -217,13 +254,17 @@ export function PlaybackStage({
   }, [scheduleHide]);
 
   useEffect(() => {
-    scheduleHide();
+    const hasVideo = telemetry.video_width > 0;
+    const justStartedPlayback = hasVideo && !prevHasVideoRef.current && !telemetry.pause;
+    prevHasVideoRef.current = hasVideo;
+    // Fade bottom controls quickly (~750ms) when playback first starts so opening subtitles are never blocked.
+    scheduleHide(justStartedPlayback ? Math.min(750, settings.auto_hide_ms) : undefined);
     return () => {
       if (hideTimerRef.current !== null) {
         window.clearTimeout(hideTimerRef.current);
       }
     };
-  }, [scheduleHide]);
+  }, [scheduleHide, telemetry.video_width, telemetry.pause, settings.auto_hide_ms]);
 
   useEffect(() => {
     return () => {
@@ -341,7 +382,14 @@ export function PlaybackStage({
     event.preventDefault();
     event.stopPropagation();
     setActivePopover(null);
-    setContextMenuPos({ x: event.clientX, y: event.clientY });
+    const isKeyboardOrigin = event.clientX === 0 && event.clientY === 0;
+    const x = isKeyboardOrigin
+      ? Math.round((typeof window !== "undefined" ? window.innerWidth : 1280) / 2)
+      : event.clientX;
+    const y = isKeyboardOrigin
+      ? Math.round((typeof window !== "undefined" ? window.innerHeight : 720) / 2)
+      : event.clientY;
+    setContextMenuPos({ x, y });
     wakeHud();
   };
 
@@ -371,13 +419,21 @@ export function PlaybackStage({
     setIsDragOver(false);
     const files = event.dataTransfer.files;
     if (!files || files.length === 0) return;
-    const file = files[0] as File & { path?: string };
-    const filePath = file.path || file.name;
-    if (!filePath) return;
-    if (isSubtitlePath(filePath)) {
-      onDropSubtitleFile(filePath);
+    const droppedPaths: string[] = [];
+    for (let i = 0; i < files.length; i += 1) {
+      const f = files[i] as File & { path?: string };
+      const p = f.path || f.name;
+      if (p) droppedPaths.push(p);
+    }
+    if (droppedPaths.length === 0) return;
+    if (droppedPaths.length === 1 && isSubtitlePath(droppedPaths[0])) {
+      onDropSubtitleFile(droppedPaths[0]);
+      return;
+    }
+    if (droppedPaths.length > 1 && onDropMediaPaths) {
+      onDropMediaPaths(droppedPaths);
     } else {
-      onDropMediaFile(filePath);
+      onDropMediaFile(droppedPaths[0]);
     }
   };
 
@@ -594,6 +650,18 @@ export function PlaybackStage({
         platform.os,
         settings.custom_keymaps
       ),
+      prevTrack: getEffectiveShortcutLabel(
+        settings.keymap_preset,
+        "prevTrack",
+        platform.os,
+        settings.custom_keymaps
+      ),
+      nextTrack: getEffectiveShortcutLabel(
+        settings.keymap_preset,
+        "nextTrack",
+        platform.os,
+        settings.custom_keymaps
+      ),
     }),
     [settings.keymap_preset, settings.custom_keymaps, platform.os]
   );
@@ -716,11 +784,15 @@ export function PlaybackStage({
         drawerOpen={drawerOpen}
         statsOpen={statsOpen}
         hasSource={Boolean(canonicalSourceUrl || telemetry.path)}
+        hasPlaylistNav={playlist.items.length > 1}
         shortcuts={shortcutLabels}
         onClose={() => setContextMenuPos(null)}
+        onReopen={(x, y) => setContextMenuPos({ x, y })}
         onTogglePlay={onTogglePlay}
         onToggleMute={onToggleMute}
         onSetSpeed={onSetSpeed}
+        onPrevTrack={onPrevTrack}
+        onNextTrack={onNextTrack}
         onOpenTracks={() => {
           onSetDrawerTab("tracks");
           onSetDrawerOpen(true);
@@ -928,8 +1000,25 @@ export function PlaybackStage({
 
           {/* Row 2: Balanced Transport & Controls */}
           <div className="flex items-center justify-between gap-2 min-w-0">
-            {/* Left: Play/Pause + Volume (0..100 slider; >100% keyboard boost shown in amber) */}
+            {/* Left: Prev / Play-Pause / Next + Volume */}
             <div className="flex items-center gap-1.5 shrink-0">
+              {playlist.items.length > 1 && onPrevTrack && (
+                <Button
+                  variant="cinema"
+                  size="icon"
+                  onClick={onPrevTrack}
+                  aria-label={t("stage.prevTrack")}
+                  title={
+                    shortcutLabels.prevTrack
+                      ? `${t("stage.prevTrack")} (${shortcutLabels.prevTrack})`
+                      : t("stage.prevTrack")
+                  }
+                  className="w-7 h-8"
+                >
+                  <SkipBack size={14} strokeWidth={2} />
+                </Button>
+              )}
+
               <Button
                 variant="cinema"
                 size="icon"
@@ -944,6 +1033,23 @@ export function PlaybackStage({
                   <Pause size={16} strokeWidth={2} />
                 )}
               </Button>
+
+              {playlist.items.length > 1 && onNextTrack && (
+                <Button
+                  variant="cinema"
+                  size="icon"
+                  onClick={onNextTrack}
+                  aria-label={t("stage.nextTrack")}
+                  title={
+                    shortcutLabels.nextTrack
+                      ? `${t("stage.nextTrack")} (${shortcutLabels.nextTrack})`
+                      : t("stage.nextTrack")
+                  }
+                  className="w-7 h-8"
+                >
+                  <SkipForward size={14} strokeWidth={2} />
+                </Button>
+              )}
 
               <Button
                 variant="cinema"
@@ -1553,22 +1659,118 @@ export function PlaybackStage({
 
             {resolvedDrawerTabId === "playlist" && (
               <div className="flex flex-col gap-3">
-                <div className="flex items-center justify-between gap-2">
-                  <Button
-                    variant="cinema"
-                    size="sm"
-                    onClick={onAddPlaylistFile}
-                    className="bg-white/10"
-                  >
-                    <FolderPlus size={13} />
-                    <span>{t("drawer.playlistAdd")}</span>
-                  </Button>
+                {/* Action Toolbar: Multi-File, Folder, Clear */}
+                <div className="flex items-center justify-between gap-1.5 flex-wrap">
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      variant="cinema"
+                      size="sm"
+                      onClick={onAddPlaylistFile}
+                      className="bg-white/10"
+                    >
+                      <FolderPlus size={13} />
+                      <span>{t("drawer.playlistAdd")}</span>
+                    </Button>
+                    {onAddPlaylistFolder && (
+                      <Button
+                        variant="cinema"
+                        size="sm"
+                        onClick={onAddPlaylistFolder}
+                        className="bg-white/8"
+                      >
+                        <FolderOpen size={13} />
+                        <span>{t("drawer.playlistAddFolder")}</span>
+                      </Button>
+                    )}
+                  </div>
                   {playlist.items.length > 0 && (
                     <Button variant="cinema" size="sm" onClick={onClearPlaylist}>
                       <Trash2 size={13} />
                       <span>{t("drawer.playlistClear")}</span>
                     </Button>
                   )}
+                </div>
+
+                {/* Inline Online URL Queue Input */}
+                {onAddPlaylistUrl && (
+                  <form
+                    className="flex items-center gap-1.5"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const clean = playlistUrlDraft.trim();
+                      if (!clean) return;
+                      onAddPlaylistUrl(clean);
+                      setPlaylistUrlDraft("");
+                    }}
+                  >
+                    <input
+                      type="url"
+                      value={playlistUrlDraft}
+                      onChange={(e) => setPlaylistUrlDraft(e.target.value)}
+                      placeholder={t("drawer.playlistAddUrlPlaceholder")}
+                      className="flex-1 min-w-0 h-8 px-2.5 rounded-[var(--radius-sm)] bg-white/6 border border-white/14 text-[12px] text-[#f8fafc] placeholder:text-[#94a3b8] focus:outline-none focus:border-[var(--color-dark-accent)]"
+                    />
+                    <Button
+                      variant="cinema"
+                      size="sm"
+                      type="submit"
+                      disabled={!playlistUrlDraft.trim()}
+                      className="h-8 px-2.5 bg-white/10 shrink-0"
+                    >
+                      <Link2 size={12} />
+                      <span>{t("drawer.playlistAddUrlBtn")}</span>
+                    </Button>
+                  </form>
+                )}
+
+                {/* Auto-Play Next & Repeat Mode Strip */}
+                <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-sm)] bg-white/5 border border-white/10">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="text-[12px] text-[#e2e8f0] truncate">
+                      {t("drawer.playlistAutoNext")}
+                    </span>
+                    {onToggleAutoPlayNext && (
+                      <Switch
+                        checked={settings.auto_play_next ?? true}
+                        ariaLabel={t("drawer.playlistAutoNext")}
+                        onChange={onToggleAutoPlayNext}
+                      />
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {onCycleRepeatMode && (
+                      <Button
+                        variant="cinema"
+                        size="sm"
+                        onClick={onCycleRepeatMode}
+                        className={cn(
+                          "h-6 px-2 text-[11px]",
+                          playlist.repeat_mode && playlist.repeat_mode !== "off"
+                            ? "bg-[var(--color-dark-accent)]/20 text-[var(--color-dark-accent)]"
+                            : "bg-white/6 text-[#cbd5e1]"
+                        )}
+                      >
+                        {playlist.repeat_mode === "one" ? (
+                          <Repeat1 size={12} />
+                        ) : (
+                          <Repeat size={12} />
+                        )}
+                        <span>
+                          {playlist.repeat_mode === "one"
+                            ? t("drawer.playlistRepeatOne")
+                            : playlist.repeat_mode === "all"
+                              ? t("drawer.playlistRepeatAll")
+                              : t("drawer.playlistRepeatOff")}
+                        </span>
+                      </Button>
+                    )}
+                    {playlist.items.length > 0 && (
+                      <span className="luna-telemetry text-[11px] text-[#94a3b8]">
+                        {(playlist.current_index ?? 0) + 1}/{playlist.items.length}
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 {playlist.items.length === 0 ? (
@@ -1580,26 +1782,80 @@ export function PlaybackStage({
                   <ul className="m-0 p-0 list-none flex flex-col gap-1">
                     {playlist.items.map((item, idx) => {
                       const active =
-                        playlist.current_index === idx || item.path === telemetry.path;
+                        playlist.current_index === idx ||
+                        (playlist.current_index === null &&
+                          (item.path === telemetry.path || item.path === canonicalSourceUrl));
+                      const isOnlineItem = /^https?:\/\//i.test(item.path);
                       return (
-                        <li key={`${item.path}-${idx}`}>
+                        <li
+                          key={`${item.path}-${idx}`}
+                          className={cn(
+                            "group flex items-center gap-1 rounded-[var(--radius-sm)] pr-1",
+                            active ? "bg-white/16" : "bg-white/4 hover:bg-white/10"
+                          )}
+                        >
                           <button
                             type="button"
                             onClick={() => onPlayPlaylistIndex(idx)}
+                            title={item.title}
                             className={cn(
-                              "w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-sm)] text-left text-[12.5px] cursor-pointer border-0",
-                              active
-                                ? "bg-white/16 text-[var(--color-dark-accent)]"
-                                : "bg-white/4 text-[#f8fafc] hover:bg-white/10"
+                              "flex-1 min-w-0 flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-sm)] text-left text-[12.5px] cursor-pointer border-0 bg-transparent",
+                              active ? "text-[var(--color-dark-accent)] font-medium" : "text-[#f8fafc]"
                             )}
                           >
-                            <span className="truncate">{item.title}</span>
+                            <span className="flex items-center gap-2 min-w-0">
+                              <span className="luna-telemetry text-[11px] text-[#94a3b8] w-5 shrink-0">
+                                {String(idx + 1).padStart(2, "0")}
+                              </span>
+                              <span className="truncate">{item.title}</span>
+                              {isOnlineItem && (
+                                <span className="text-[10px] px-1 py-0.2 rounded bg-white/10 text-[#94a3b8] shrink-0">
+                                  URL
+                                </span>
+                              )}
+                            </span>
                             {item.duration ? (
-                              <span className="luna-telemetry text-[11.5px] text-[#94a3b8] shrink-0">
+                              <span className="luna-telemetry text-[11px] text-[#94a3b8] shrink-0">
                                 {formatTimecode(item.duration)}
                               </span>
                             ) : null}
                           </button>
+
+                          <div className="flex items-center gap-0.5 opacity-60 group-hover:opacity-100 shrink-0">
+                            {onMovePlaylistItem && idx > 0 && (
+                              <button
+                                type="button"
+                                aria-label={t("drawer.playlistMoveUp")}
+                                title={t("drawer.playlistMoveUp")}
+                                onClick={() => onMovePlaylistItem(idx, idx - 1)}
+                                className="w-6 h-6 rounded border-0 bg-transparent text-[#cbd5e1] hover:bg-white/14 flex items-center justify-center cursor-pointer"
+                              >
+                                <ArrowUp size={11} />
+                              </button>
+                            )}
+                            {onMovePlaylistItem && idx + 1 < playlist.items.length && (
+                              <button
+                                type="button"
+                                aria-label={t("drawer.playlistMoveDown")}
+                                title={t("drawer.playlistMoveDown")}
+                                onClick={() => onMovePlaylistItem(idx, idx + 1)}
+                                className="w-6 h-6 rounded border-0 bg-transparent text-[#cbd5e1] hover:bg-white/14 flex items-center justify-center cursor-pointer"
+                              >
+                                <ArrowDown size={11} />
+                              </button>
+                            )}
+                            {onRemovePlaylistItem && (
+                              <button
+                                type="button"
+                                aria-label={t("drawer.playlistRemove")}
+                                title={t("drawer.playlistRemove")}
+                                onClick={() => onRemovePlaylistItem(idx)}
+                                className="w-6 h-6 rounded border-0 bg-transparent text-[#cbd5e1] hover:bg-white/14 hover:text-[#f87171] flex items-center justify-center cursor-pointer"
+                              >
+                                <X size={11} />
+                              </button>
+                            )}
+                          </div>
                         </li>
                       );
                     })}

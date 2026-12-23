@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Activity, X } from "lucide-react";
 import { Button } from "./ui/Button";
 import { basenameFromPath, formatBytes } from "../lib/format";
@@ -25,21 +25,63 @@ function formatFps(fps: number): string {
   return fps.toFixed(2);
 }
 
-function parseShaderNames(raw: string): string[] {
+/**
+ * Splits mpv `glsl-shaders` paths safely on both Windows (`;` / drive letters `C:\...`)
+ * and Unix (`:`), returning clean shader basenames without breaking drive prefixes.
+ */
+export function parseShaderNames(raw: string): string[] {
   if (!raw || !raw.trim()) return [];
-  return raw
-    .split(/[;:]/)
+  const trimmed = raw.trim();
+  const isWindowsList = trimmed.includes(";") || /(?:^|;)[A-Za-z]:[\\/]/.test(trimmed);
+  const parts = isWindowsList ? trimmed.split(";") : trimmed.split(":");
+  return parts
     .map((s) => basenameFromPath(s.trim()))
     .filter(Boolean);
 }
 
-function formatVfSummary(raw: string): string {
+/**
+ * Extracts a concise video filter summary from mpv's `vf` string.
+ * Supports mpv length-prefixed `%len%payload` strings and Windows `D:\` / `D\:` paths.
+ */
+export function formatVfSummary(raw: string): string {
   if (!raw || !raw.trim()) return "";
-  const vpyMatch = raw.match(/file=(?:%\d+%)*([^:,]+)/i);
-  if (vpyMatch && vpyMatch[1]) {
-    return basenameFromPath(vpyMatch[1].replace(/\\([:,='"])/g, "$1"));
+  const trimmed = raw.trim();
+
+  // Exact mpv length-prefixed syntax: file=%41%C:\Users\...\mvtools_60.vpy:buffered-frames=4
+  const lenPrefixMatch = trimmed.match(/file=%(\d+)%/i);
+  if (lenPrefixMatch && lenPrefixMatch.index !== undefined) {
+    const byteLen = Number.parseInt(lenPrefixMatch[1], 10);
+    const payloadStart = lenPrefixMatch.index + lenPrefixMatch[0].length;
+    if (Number.isFinite(byteLen) && byteLen > 0) {
+      // Slice by UTF-8 byte length for full accuracy with non-ASCII paths.
+      const rest = trimmed.slice(payloadStart);
+      if (typeof TextEncoder !== "undefined") {
+        const enc = new TextEncoder();
+        let accBytes = 0;
+        let endIdx = 0;
+        for (const ch of rest) {
+          const chBytes = enc.encode(ch).length;
+          if (accBytes + chBytes > byteLen) break;
+          accBytes += chBytes;
+          endIdx += ch.length;
+        }
+        const extracted = rest.slice(0, endIdx).trim();
+        if (extracted) return basenameFromPath(extracted);
+      } else {
+        const extracted = rest.slice(0, byteLen).trim();
+        if (extracted) return basenameFromPath(extracted);
+      }
+    }
   }
-  return raw.trim();
+
+  // Fallback for escaped Windows drive colons (file=D\:\vs\mvtools_60.vpy:...) or unescaped file=...
+  const fileMatch = trimmed.match(/file=((?:[A-Za-z]\\?:)?(?:\\:|[^:,])+)/i);
+  if (fileMatch && fileMatch[1]) {
+    const cleaned = fileMatch[1].replace(/\\([:,='"])/g, "$1").trim();
+    if (cleaned) return basenameFromPath(cleaned);
+  }
+
+  return trimmed;
 }
 
 export function formatShortVideoCodec(codec?: string, fallbackFormat?: string): string {
@@ -101,16 +143,42 @@ export function MediaInfoOverlay({
 }: MediaInfoOverlayProps) {
   const { t } = useI18n();
   const [stats, setStats] = useState<MpvMediaStats | null>(null);
+  const inFlightRef = useRef(false);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  // Clear stale stats whenever overlay closes or media path changes.
+  useEffect(() => {
+    setStats(null);
+  }, [open, telemetry.path]);
+
+  // Allow dismissing Media Info overlay with Escape.
+  useEffect(() => {
+    if (!open) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        onCloseRef.current();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => window.removeEventListener("keydown", handleKeyDown, true);
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
     let active = true;
     const fetchStats = async () => {
+      if (inFlightRef.current) return;
+      inFlightRef.current = true;
       try {
         const next = await ipc.mpvGetMediaStats();
         if (active) setStats(next);
       } catch {
-        // Fallback to live telemetry snapshot if extended query is temporarily unavailable.
+        if (active) setStats(null);
+      } finally {
+        inFlightRef.current = false;
       }
     };
     void fetchStats();
@@ -121,7 +189,7 @@ export function MediaInfoOverlay({
       active = false;
       window.clearInterval(timer);
     };
-  }, [open]);
+  }, [open, telemetry.path]);
 
   if (!open) return null;
 
@@ -187,12 +255,12 @@ export function MediaInfoOverlay({
   const titleDisplay =
     telemetry.media_title || basenameFromPath(telemetry.filename || sourceDisplay);
 
-  const cacheText =
-    stats && (stats.cache_duration > 0 || stats.cache_fw_bytes > 0)
-      ? `${stats.cache_duration.toFixed(1)}s${stats.cache_fw_bytes > 0 ? ` (${formatBytes(stats.cache_fw_bytes)})` : ""}`
-      : stats && stats.file_size > 0
-        ? formatBytes(stats.file_size)
-        : "--";
+  const hasStreamCache = Boolean(stats && (stats.cache_duration > 0 || stats.cache_fw_bytes > 0));
+  const cacheText = hasStreamCache
+    ? `${(stats?.cache_duration ?? 0).toFixed(1)}s${stats && stats.cache_fw_bytes > 0 ? ` (${formatBytes(stats.cache_fw_bytes)})` : ""}`
+    : stats && stats.file_size > 0
+      ? formatBytes(stats.file_size)
+      : "--";
 
   return (
     <section
@@ -208,9 +276,11 @@ export function MediaInfoOverlay({
           <h2 className="m-0 text-[13px] font-semibold tracking-[-0.01em] truncate">
             {t("stats.title")}
           </h2>
-          <kbd className="luna-telemetry text-[10.5px] px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-white/10 text-[#cbd5e1] shrink-0">
-            {shortcutLabel}
-          </kbd>
+          {shortcutLabel && (
+            <kbd className="luna-telemetry text-[10.5px] px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-white/10 text-[#cbd5e1] shrink-0">
+              {shortcutLabel}
+            </kbd>
+          )}
         </div>
         <Button
           variant="cinema"
@@ -286,18 +356,22 @@ export function MediaInfoOverlay({
               : "--"
           }
         />
+        {shortContainer && (
+          <StatRow
+            label={t("stats.container")}
+            value={shortContainer}
+            title={stats?.file_format || shortContainer}
+          />
+        )}
         <StatRow
-          label={stats && stats.cache_duration > 0 ? t("stats.cache") : t("stats.fileSize")}
-          value={[shortContainer, cacheText].filter((v) => v && v !== "--").join(" / ") || "--"}
-          title={
-            [stats?.file_format, cacheText].filter((v) => v && v !== "--").join(" / ") || "--"
-          }
+          label={hasStreamCache ? t("stats.cache") : t("stats.fileSize")}
+          value={cacheText}
         />
         <StatRow
           label={t("stats.shaders")}
           value={shaders.length > 0 ? `${shaders.length} (${shaders.join(", ")})` : t("common.none")}
         />
-        <StatRow label={t("stats.vf")} value={vfName || t("common.none")} />
+        <StatRow label={t("stats.vf")} value={vfName || t("common.none")} title={stats?.vf || telemetry.vf || undefined} />
       </div>
     </section>
   );

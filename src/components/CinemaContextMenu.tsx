@@ -12,6 +12,8 @@ import {
   Play,
   Plus,
   Settings,
+  SkipBack,
+  SkipForward,
   Subtitles,
   Volume2,
   VolumeX,
@@ -31,6 +33,7 @@ export interface CinemaContextMenuProps {
   drawerOpen: boolean;
   statsOpen: boolean;
   hasSource: boolean;
+  hasPlaylistNav?: boolean;
   shortcuts: {
     playPause: string;
     mute: string;
@@ -39,11 +42,16 @@ export interface CinemaContextMenuProps {
     toggleStats: string;
     toggleDrawer: string;
     openSettings: string;
+    prevTrack?: string;
+    nextTrack?: string;
   };
   onClose: () => void;
+  onReopen?: (x: number, y: number) => void;
   onTogglePlay: () => void;
   onToggleMute: () => void;
   onSetSpeed: (speed: number) => void;
+  onPrevTrack?: () => void;
+  onNextTrack?: () => void;
   onOpenTracks: () => void;
   onPickSubtitle: () => void;
   onScreenshot: () => void;
@@ -64,11 +72,15 @@ export function CinemaContextMenu({
   drawerOpen,
   statsOpen,
   hasSource,
+  hasPlaylistNav = false,
   shortcuts,
   onClose,
+  onReopen,
   onTogglePlay,
   onToggleMute,
   onSetSpeed,
+  onPrevTrack,
+  onNextTrack,
   onOpenTracks,
   onPickSubtitle,
   onScreenshot,
@@ -81,6 +93,8 @@ export function CinemaContextMenu({
 }: CinemaContextMenuProps) {
   const { t } = useI18n();
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   const [coords, setCoords] = useState<{ left: number; top: number } | null>(null);
 
   useLayoutEffect(() => {
@@ -95,20 +109,43 @@ export function CinemaContextMenu({
     const w = rect && rect.width > 0 ? rect.width : 252;
     const h = rect && rect.height > 0 ? rect.height : 390;
     const left = Math.max(pad, Math.min(position.x, vw - w - pad));
-    const top = Math.max(pad, Math.min(position.y, vh - h - pad));
+    // Prefer staying above the bottom HUD bar (~96px) when there is enough vertical room.
+    const bottomClearance = vh - h - 96 >= pad ? 96 : pad;
+    const top = Math.max(pad, Math.min(position.y, vh - h - bottomClearance));
     setCoords({ left, top });
   }, [position]);
 
   useEffect(() => {
     if (!position) return;
+
+    // Move focus into the menu for keyboard accessibility.
+    const firstItem = menuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]');
+    firstItem?.focus({ preventScroll: true });
+
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
-        onClose();
+        onCloseRef.current();
+        return;
+      }
+      if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End") {
+        const items = Array.from(
+          menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []
+        );
+        if (items.length === 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const activeIdx = items.indexOf(document.activeElement as HTMLButtonElement);
+        let nextIdx = 0;
+        if (e.key === "Home") nextIdx = 0;
+        else if (e.key === "End") nextIdx = items.length - 1;
+        else if (e.key === "ArrowDown") nextIdx = activeIdx >= 0 ? (activeIdx + 1) % items.length : 0;
+        else nextIdx = activeIdx >= 0 ? (activeIdx - 1 + items.length) % items.length : items.length - 1;
+        items[nextIdx]?.focus();
       }
     };
-    const handleWindowChange = () => onClose();
+    const handleWindowChange = () => onCloseRef.current();
     window.addEventListener("keydown", handleKey, true);
     window.addEventListener("resize", handleWindowChange);
     window.addEventListener("blur", handleWindowChange);
@@ -117,7 +154,7 @@ export function CinemaContextMenu({
       window.removeEventListener("resize", handleWindowChange);
       window.removeEventListener("blur", handleWindowChange);
     };
-  }, [position, onClose]);
+  }, [position]);
 
   if (!position) return null;
 
@@ -131,7 +168,7 @@ export function CinemaContextMenu({
       data-testid="cinema-context-backdrop"
       className="fixed inset-0 z-50"
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) {
+        if (e.target === e.currentTarget && e.button === 0) {
           e.preventDefault();
           e.stopPropagation();
           onClose();
@@ -143,7 +180,11 @@ export function CinemaContextMenu({
       onContextMenu={(e) => {
         e.preventDefault();
         e.stopPropagation();
-        onClose();
+        if (e.target === e.currentTarget && onReopen) {
+          onReopen(e.clientX, e.clientY);
+        } else {
+          onClose();
+        }
       }}
     >
       <div
@@ -155,7 +196,7 @@ export function CinemaContextMenu({
           left: `${coords ? coords.left : position.x}px`,
           top: `${coords ? coords.top : position.y}px`,
         }}
-        className="luna-cinema-popover luna-cinema-drawer-blur fixed min-w-[248px] p-1.5 flex flex-col gap-0.5 text-[#f8fafc] select-none"
+        className="luna-cinema-popover luna-cinema-drawer-blur fixed min-w-[248px] max-h-[calc(100vh-24px)] overflow-y-auto luna-scroll p-1.5 flex flex-col gap-0.5 text-[#f8fafc] select-none"
       >
         <MenuItem
           icon={paused ? <Play size={14} /> : <Pause size={14} />}
@@ -169,6 +210,23 @@ export function CinemaContextMenu({
           shortcut={shortcuts.mute}
           onClick={() => run(onToggleMute)}
         />
+
+        {hasPlaylistNav && onPrevTrack && onNextTrack && (
+          <>
+            <MenuItem
+              icon={<SkipBack size={14} />}
+              label={t("stage.prevTrack")}
+              shortcut={shortcuts.prevTrack}
+              onClick={() => run(onPrevTrack)}
+            />
+            <MenuItem
+              icon={<SkipForward size={14} />}
+              label={t("stage.nextTrack")}
+              shortcut={shortcuts.nextTrack}
+              onClick={() => run(onNextTrack)}
+            />
+          </>
+        )}
 
         {/* Inline compact speed selector row */}
         <div className="px-2 py-1.5 flex flex-col gap-1">
@@ -287,7 +345,7 @@ function MenuItem({
       role="menuitem"
       onClick={onClick}
       className={cn(
-        "w-full h-8 px-2.5 rounded-[var(--radius-sm)] border-0 bg-transparent flex items-center justify-between gap-3 text-[12.5px] text-left cursor-pointer",
+        "w-full h-8 px-2.5 rounded-[var(--radius-sm)] border-0 bg-transparent flex items-center justify-between gap-3 text-[12.5px] text-left cursor-pointer focus-visible:outline-none focus-visible:bg-white/14",
         checked
           ? "text-[var(--color-dark-accent)] bg-white/8 hover:bg-white/14"
           : "text-[#f8fafc] hover:bg-white/12"

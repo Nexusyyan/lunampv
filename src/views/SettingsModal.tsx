@@ -31,9 +31,14 @@ import { formatBytes } from "../lib/format";
 import { useI18n } from "../lib/i18n";
 import { ipc } from "../lib/ipc";
 import {
+  applyCustomKeymapOverride,
+  countPresetKeymapOverrides,
   formatDisplayKey,
   formatKeyboardEventToCombo,
   getEffectiveKeymapBindings,
+  isReservedSystemShortcut,
+  resetPresetKeymapOverrides,
+  resetSingleKeymapOverride,
   type KeymapAction,
 } from "../lib/keymaps";
 import { useTheme } from "../lib/theme";
@@ -305,7 +310,10 @@ export function SettingsModal({
     [settings.keymap_preset, settings.custom_keymaps]
   );
 
-  const customKeymapCount = Object.keys(settings.custom_keymaps ?? {}).length;
+  const customKeymapCount = useMemo(
+    () => countPresetKeymapOverrides(settings.keymap_preset, settings.custom_keymaps),
+    [settings.keymap_preset, settings.custom_keymaps]
+  );
 
   useEffect(() => {
     if (!open || activeTab !== "keymaps") {
@@ -318,36 +326,40 @@ export function SettingsModal({
     const handleKeyCapture = (e: KeyboardEvent) => {
       e.preventDefault();
       e.stopPropagation();
+      if (e.isComposing) return;
       if (e.key === "Escape") {
         setRecordingAction(null);
         return;
       }
       if (e.key === "Backspace" || e.key === "Delete") {
-        const next = { ...(settings.custom_keymaps ?? {}) };
-        delete next[recordingAction];
+        const next = resetSingleKeymapOverride(
+          settings.keymap_preset,
+          recordingAction,
+          settings.custom_keymaps
+        );
         onUpdateSettings({ custom_keymaps: next });
         setRecordingAction(null);
         return;
       }
-      const combo = formatKeyboardEventToCombo(e);
+      const combo = formatKeyboardEventToCombo(e, platform.os);
       if (!combo) return;
 
-      const currentSpec = keymapBindings.find((b) => b.action === recordingAction);
-      const next = { ...(settings.custom_keymaps ?? {}) };
-      const conflict = keymapBindings.find(
-        (b) =>
-          b.action !== recordingAction &&
-          b.displayKey.toLowerCase() === combo.toLowerCase()
+      if (isReservedSystemShortcut(combo, platform.os)) {
+        onShowToast(
+          t("settings.keymaps.reserved", { key: formatDisplayKey(combo, platform.os) }),
+          "warning"
+        );
+        return;
+      }
+
+      const { nextKeymaps, conflict } = applyCustomKeymapOverride(
+        settings.keymap_preset,
+        recordingAction,
+        combo,
+        e,
+        settings.custom_keymaps
       );
-      if (conflict) {
-        delete next[conflict.action];
-      }
-      if (currentSpec && currentSpec.defaultDisplayKey.toLowerCase() === combo.toLowerCase()) {
-        delete next[recordingAction];
-      } else {
-        next[recordingAction] = combo;
-      }
-      onUpdateSettings({ custom_keymaps: next });
+      onUpdateSettings({ custom_keymaps: nextKeymaps });
       if (conflict) {
         onShowToast(
           t("settings.keymaps.conflict", { action: t(conflict.labelKey) }),
@@ -358,7 +370,15 @@ export function SettingsModal({
     };
     window.addEventListener("keydown", handleKeyCapture, true);
     return () => window.removeEventListener("keydown", handleKeyCapture, true);
-  }, [recordingAction, settings.custom_keymaps, keymapBindings, onUpdateSettings, onShowToast, t]);
+  }, [
+    recordingAction,
+    settings.keymap_preset,
+    settings.custom_keymaps,
+    platform.os,
+    onUpdateSettings,
+    onShowToast,
+    t,
+  ]);
 
   return (
     <dialog
@@ -622,6 +642,22 @@ export function SettingsModal({
                     onChange={(val) => onUpdateSettings({ glass_mode: val })}
                   />
                 </SettingRow>
+
+                <SettingRow title={t("settings.playback.autoPlayNext")}>
+                  <Switch
+                    checked={settings.auto_play_next ?? true}
+                    ariaLabel={t("settings.playback.autoPlayNext")}
+                    onChange={(checked) => onUpdateSettings({ auto_play_next: checked })}
+                  />
+                </SettingRow>
+
+                <SettingRow title={t("settings.playback.autoScanFolder")}>
+                  <Switch
+                    checked={settings.auto_scan_folder ?? true}
+                    ariaLabel={t("settings.playback.autoScanFolder")}
+                    onChange={(checked) => onUpdateSettings({ auto_scan_folder: checked })}
+                  />
+                </SettingRow>
               </SettingsGroup>
 
               <SettingsGroup>
@@ -689,7 +725,12 @@ export function SettingsModal({
                     size="sm"
                     onClick={() => {
                       setRecordingAction(null);
-                      onUpdateSettings({ custom_keymaps: {} });
+                      onUpdateSettings({
+                        custom_keymaps: resetPresetKeymapOverrides(
+                          settings.keymap_preset,
+                          settings.custom_keymaps
+                        ),
+                      });
                     }}
                     className="h-7 px-2 text-[12px] shrink-0"
                   >
@@ -722,9 +763,13 @@ export function SettingsModal({
                               aria-label={t("settings.keymaps.resetOne")}
                               title={t("settings.keymaps.resetOne")}
                               onClick={() => {
-                                const next = { ...(settings.custom_keymaps ?? {}) };
-                                delete next[spec.action];
-                                onUpdateSettings({ custom_keymaps: next });
+                                onUpdateSettings({
+                                  custom_keymaps: resetSingleKeymapOverride(
+                                    settings.keymap_preset,
+                                    spec.action,
+                                    settings.custom_keymaps
+                                  ),
+                                });
                               }}
                               className="w-6 h-6 rounded-[var(--radius-xs)] border-0 bg-transparent text-[var(--luna-text-muted)] hover:bg-[var(--luna-surface-hover)] hover:text-[var(--luna-text-primary)] flex items-center justify-center cursor-pointer"
                             >
@@ -743,14 +788,18 @@ export function SettingsModal({
                               "luna-telemetry min-w-[64px] px-2.5 py-1 rounded-[var(--radius-xs)] border text-[12px] cursor-pointer text-center",
                               isRecording
                                 ? "bg-[var(--luna-accent)]/15 border-[var(--luna-accent)] text-[var(--luna-accent)] font-semibold"
-                                : spec.isCustom
-                                  ? "bg-[var(--luna-accent)]/10 border-[var(--luna-accent)]/40 text-[var(--luna-accent)] hover:border-[var(--luna-accent)]"
-                                  : "bg-[var(--luna-surface-subtle)] border-[var(--luna-border)] text-[var(--luna-text-secondary)] hover:border-[var(--luna-border-strong)] hover:text-[var(--luna-text-primary)]"
+                                : spec.isUnbound
+                                  ? "bg-[var(--luna-surface-subtle)] border-dashed border-[var(--luna-border-strong)] text-[var(--luna-text-muted)] italic"
+                                  : spec.isCustom
+                                    ? "bg-[var(--luna-accent)]/10 border-[var(--luna-accent)]/40 text-[var(--luna-accent)] hover:border-[var(--luna-accent)]"
+                                    : "bg-[var(--luna-surface-subtle)] border-[var(--luna-border)] text-[var(--luna-text-secondary)] hover:border-[var(--luna-border-strong)] hover:text-[var(--luna-text-primary)]"
                             )}
                           >
                             {isRecording
                               ? t("settings.keymaps.pressKey")
-                              : formatDisplayKey(spec.displayKey, platform.os)}
+                              : spec.isUnbound
+                                ? t("settings.keymaps.unbound")
+                                : formatDisplayKey(spec.displayKey, platform.os)}
                           </button>
                         </div>
                       </div>
