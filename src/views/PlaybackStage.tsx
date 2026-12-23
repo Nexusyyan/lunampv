@@ -192,7 +192,6 @@ export function PlaybackStage({
   const [isAdjustingVolume, setIsAdjustingVolume] = useState(false);
   const [playlistUrlDraft, setPlaylistUrlDraft] = useState("");
   const volumeFadeTimerRef = useRef<number | null>(null);
-  const prevHasVideoRef = useRef(false);
 
   // Seekbar hover thumbnail preview state
   const seekBarRef = useRef<HTMLDivElement | null>(null);
@@ -227,26 +226,19 @@ export function PlaybackStage({
     dragActive ||
     settings.auto_hide_ms <= 0;
 
-  const scheduleHide = useCallback(
-    (overrideDelayMs?: number) => {
-      if (hideTimerRef.current !== null) {
-        window.clearTimeout(hideTimerRef.current);
-        hideTimerRef.current = null;
-      }
-      if (shouldStayVisible) {
-        setHudVisible(true);
-        return;
-      }
-      const delay =
-        typeof overrideDelayMs === "number"
-          ? Math.max(450, overrideDelayMs)
-          : Math.max(800, settings.auto_hide_ms);
-      hideTimerRef.current = window.setTimeout(() => {
-        setHudVisible(false);
-      }, delay);
-    },
-    [shouldStayVisible, settings.auto_hide_ms]
-  );
+  const scheduleHide = useCallback(() => {
+    if (hideTimerRef.current !== null) {
+      window.clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = null;
+    }
+    if (shouldStayVisible) {
+      setHudVisible(true);
+      return;
+    }
+    hideTimerRef.current = window.setTimeout(() => {
+      setHudVisible(false);
+    }, Math.max(800, settings.auto_hide_ms));
+  }, [shouldStayVisible, settings.auto_hide_ms]);
 
   const wakeHud = useCallback(() => {
     setHudVisible(true);
@@ -254,17 +246,13 @@ export function PlaybackStage({
   }, [scheduleHide]);
 
   useEffect(() => {
-    const hasVideo = telemetry.video_width > 0;
-    const justStartedPlayback = hasVideo && !prevHasVideoRef.current && !telemetry.pause;
-    prevHasVideoRef.current = hasVideo;
-    // Fade bottom controls quickly (~750ms) when playback first starts so opening subtitles are never blocked.
-    scheduleHide(justStartedPlayback ? Math.min(750, settings.auto_hide_ms) : undefined);
+    scheduleHide();
     return () => {
       if (hideTimerRef.current !== null) {
         window.clearTimeout(hideTimerRef.current);
       }
     };
-  }, [scheduleHide, telemetry.video_width, telemetry.pause, settings.auto_hide_ms]);
+  }, [scheduleHide]);
 
   useEffect(() => {
     return () => {
@@ -886,7 +874,7 @@ export function PlaybackStage({
       <div
         data-testid="cinema-hud-frame"
         data-drawer-open={drawerOpen ? "true" : "false"}
-        className="luna-hud-frame fixed bottom-[20px] left-[var(--luna-drawer-gap)] z-30 flex justify-center pointer-events-none"
+        className="luna-hud-frame fixed bottom-[10px] left-[var(--luna-drawer-gap)] z-30 flex justify-center pointer-events-none"
       >
         <div
           ref={hudRef}
@@ -898,7 +886,7 @@ export function PlaybackStage({
           }}
           className={cn(
             hudGlassClass,
-            "luna-hud-transition w-full max-w-[720px] min-w-0 px-4 py-3 flex flex-col gap-2.5",
+            "luna-hud-transition w-full max-w-[720px] min-w-0 px-3.5 py-2 flex flex-col gap-1.5",
             hudVisible
               ? "opacity-100 translate-y-0 pointer-events-auto"
               : "opacity-0 translate-y-3 pointer-events-none"

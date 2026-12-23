@@ -67,8 +67,8 @@ colors:
     danger: "#DC2626"
   cinema:
     stage: "#000000"
-    hud-bg: "rgba(12, 16, 26, 0.36)"
-    hud-bg-win: "rgba(14, 18, 28, 0.72)"
+    hud-bg: "rgba(10, 14, 22, 0.22)"
+    hud-bg-win: "rgba(10, 14, 22, 0.34)"
     drawer-bg: "rgba(13, 17, 27, 0.78)"
     hairline: "rgba(226, 238, 255, 0.18)"
     specular: "rgba(255, 255, 255, 0.16)"
