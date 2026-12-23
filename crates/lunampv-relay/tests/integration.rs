@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use lunampv_relay::protocol::{
-    ClientMessage, HealthResponse, ReactionEmoji, ServerMessage, SyncAction,
+    ClientMessage, HealthResponse, ServerMessage, SyncAction,
 };
 use lunampv_relay::{RelayConfig, start_server};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -364,7 +364,7 @@ async fn two_client_watch_together_lifecycle_and_host_handover() {
     send_msg(
         &mut alice,
         &ClientMessage::Reaction {
-            emoji: ReactionEmoji::Moon,
+            emoji: "moon".to_string(),
         },
     )
     .await;
@@ -378,11 +378,48 @@ async fn two_client_watch_together_lifecycle_and_host_handover() {
             } => {
                 assert_eq!(from_id, alice_id);
                 assert_eq!(nickname, "Alice");
-                assert_eq!(emoji, ReactionEmoji::Moon);
+                assert_eq!(emoji, "moon");
                 assert!(server_ts_ms > 0);
             }
             other => panic!("expected reaction broadcast, got {other:?}"),
         }
+    }
+
+    // Unicode emoji reaction broadcast + invalid reaction rejection.
+    send_msg(
+        &mut bob,
+        &ClientMessage::Reaction {
+            emoji: "\u{1F525}".to_string(),
+        },
+    )
+    .await;
+    for peer in [&mut alice, &mut bob] {
+        match recv_msg(peer).await {
+            ServerMessage::Reaction {
+                from_id,
+                nickname,
+                emoji,
+                server_ts_ms,
+            } => {
+                assert_eq!(from_id, bob_id);
+                assert_eq!(nickname, "Bob");
+                assert_eq!(emoji, "\u{1F525}");
+                assert!(server_ts_ms > 0);
+            }
+            other => panic!("expected unicode reaction broadcast, got {other:?}"),
+        }
+    }
+
+    send_msg(
+        &mut bob,
+        &ClientMessage::Reaction {
+            emoji: "not_an_emoji".to_string(),
+        },
+    )
+    .await;
+    match recv_msg(&mut bob).await {
+        ServerMessage::Error { code, .. } => assert_eq!(code, "invalid_payload"),
+        other => panic!("expected invalid_payload for invalid reaction, got {other:?}"),
     }
 
     // 8. Host disconnects -> automatic handover to Bob.

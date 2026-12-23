@@ -15,6 +15,12 @@ pub const MAX_STREAM_URL_BYTES: usize = 2048;
 /// Maximum accepted length of a media title in Unicode scalar values.
 pub const MAX_MEDIA_TITLE_CHARS: usize = 256;
 
+/// Maximum accepted length of a floating HUD reaction emoji in Unicode scalar values.
+pub const MAX_REACTION_CHARS: usize = 16;
+
+/// Legacy reaction keywords preserved for backwards compatibility.
+pub const LEGACY_REACTION_KEYWORDS: &[&str] = &["moon", "spark", "laugh", "wow", "heart"];
+
 /// Relay semantic version reported by `/health`.
 pub const RELAY_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -79,15 +85,29 @@ pub enum SyncAction {
     State,
 }
 
-/// Supported floating HUD reaction identifiers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ReactionEmoji {
-    Moon,
-    Spark,
-    Laugh,
-    Wow,
-    Heart,
+/// Normalizes and validates a floating HUD reaction token.
+/// Accepts the legacy 5 ASCII keywords (`moon`, `spark`, `laugh`, `wow`, `heart`)
+/// as well as any non-ASCII Unicode emoji sequence up to 16 scalar values without
+/// whitespace or control characters.
+pub fn normalize_reaction_emoji(raw: &str) -> Result<String, &'static str> {
+    let trimmed = raw.trim();
+    let count = trimmed.chars().count();
+    if count == 0 || count > MAX_REACTION_CHARS {
+        return Err("Reaction emoji must be between 1 and 16 characters");
+    }
+    if trimmed
+        .chars()
+        .any(|c| c.is_control() || c.is_whitespace())
+    {
+        return Err("Reaction emoji must not contain whitespace or control characters");
+    }
+    if LEGACY_REACTION_KEYWORDS.contains(&trimmed) {
+        return Ok(trimmed.to_string());
+    }
+    if trimmed.is_ascii() {
+        return Err("Reaction emoji must be a supported keyword or Unicode emoji");
+    }
+    Ok(trimmed.to_string())
 }
 
 /// Messages sent from a client to the relay server.
@@ -120,7 +140,7 @@ pub enum ClientMessage {
         text: String,
     },
     Reaction {
-        emoji: ReactionEmoji,
+        emoji: String,
     },
     SetStream {
         stream_url: String,
@@ -186,7 +206,7 @@ pub enum ServerMessage {
     Reaction {
         from_id: String,
         nickname: String,
-        emoji: ReactionEmoji,
+        emoji: String,
         server_ts_ms: u64,
     },
     StreamUpdated {
@@ -313,6 +333,26 @@ mod tests {
         );
         assert!(validate_stream_url("file:///etc/passwd").is_err());
         assert!(validate_stream_url("javascript:alert(1)").is_err());
+    }
+
+    #[test]
+    fn reaction_emoji_validation_allows_legacy_and_unicode_emoji() {
+        assert_eq!(normalize_reaction_emoji("moon"), Ok("moon".to_string()));
+        assert_eq!(normalize_reaction_emoji("  heart "), Ok("heart".to_string()));
+        assert_eq!(
+            normalize_reaction_emoji("\u{1F525}"),
+            Ok("\u{1F525}".to_string())
+        );
+        assert_eq!(
+            normalize_reaction_emoji("\u{2764}\u{FE0F}"),
+            Ok("\u{2764}\u{FE0F}".to_string())
+        );
+        assert!(normalize_reaction_emoji("").is_err());
+        assert!(normalize_reaction_emoji("   ").is_err());
+        assert!(normalize_reaction_emoji("invalid").is_err());
+        assert!(normalize_reaction_emoji("\u{1F525} \u{1F525}").is_err());
+        assert!(normalize_reaction_emoji("\u{1F525}\n").is_ok());
+        assert!(normalize_reaction_emoji(&"\u{1F525}".repeat(17)).is_err());
     }
 
     #[test]

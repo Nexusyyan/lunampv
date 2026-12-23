@@ -9,7 +9,8 @@ use tracing::debug;
 use crate::protocol::{
     ClientMessage, HealthResponse, MAX_CHAT_CHARS, MemberInfo, PlaybackState, RELAY_VERSION,
     ServerMessage, SyncAction, constant_time_eq, normalize_media_title, normalize_nickname,
-    normalize_optional_secret, normalize_room_code, now_unix_ms, validate_stream_url,
+    normalize_optional_secret, normalize_reaction_emoji, normalize_room_code, now_unix_ms,
+    validate_stream_url,
 };
 
 /// Result of dispatching a single parsed client message.
@@ -529,8 +530,16 @@ impl RelayState {
         &self,
         client_id: &str,
         tx: &mpsc::Sender<String>,
-        emoji: crate::protocol::ReactionEmoji,
+        raw_emoji: String,
     ) {
+        let emoji = match normalize_reaction_emoji(&raw_emoji) {
+            Ok(valid) => valid,
+            Err(reason) => {
+                send_single(tx, &ServerMessage::error("invalid_payload", reason));
+                return;
+            }
+        };
+
         let reg = self.registry.lock().await;
         let Some(room_code) = reg.client_room.get(client_id) else {
             send_single(
