@@ -11,6 +11,7 @@ import type {
   HttpShareInfo,
   LocalFileEntry,
   MpvInitInfo,
+  MpvMediaStats,
   MpvTelemetry,
   NativeGlassRect,
   OpenMediaEvent,
@@ -51,6 +52,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   speed: 1.0,
   muted: false,
   custom_mpv_options: [],
+  custom_keymaps: {},
 };
 
 export function createEmptyTrayState(): TraySyncState {
@@ -978,6 +980,53 @@ export const ipc = {
       return invoke<string>("mpv_get_thumbnail", { path, timeSecs, width });
     }
     return generatePreviewThumbnail(timeSecs);
+  },
+
+  async mpvGetMediaStats(): Promise<MpvMediaStats> {
+    if (isTauriRuntime()) {
+      return invoke<MpvMediaStats>("mpv_get_media_stats");
+    }
+    const tel = previewStore.telemetry;
+    return {
+      file_format: "matroska,webm",
+      file_size: 482_344_960,
+      video_codec: "hevc (Main 10)",
+      video_format: "hevc",
+      video_pixel_format: "p010",
+      video_width: tel.video_width,
+      video_height: tel.video_height,
+      osd_width: tel.osd_width,
+      osd_height: tel.osd_height,
+      container_fps: 23.976,
+      estimated_vf_fps: tel.estimated_vf_fps || 59.94,
+      display_fps: tel.display_fps || 60,
+      video_bitrate: 14_200_000,
+      colormatrix: "bt.2020-ncl",
+      primaries: "bt.2020",
+      gamma: "pq",
+      sig_peak: 4.92,
+      audio_codec: "flac",
+      audio_channels: 6,
+      audio_sample_rate: 48000,
+      audio_format: "s32",
+      audio_bitrate: 1_536_000,
+      current_vo: tel.current_vo,
+      gpu_api: tel.gpu_api || "vulkan",
+      gpu_context: tel.gpu_context,
+      hwdec_current: tel.hwdec_current,
+      video_sync: "audio",
+      avsync: 0.001,
+      vo_drop: tel.vo_drop,
+      dec_drop: tel.dec_drop,
+      vo_delayed: tel.vo_delayed,
+      mistimed_frames: 0,
+      cache_duration: 42.5,
+      cache_fw_bytes: 38_400_000,
+      cache_buffering_state: 100,
+      paused_for_cache: false,
+      glsl_shaders: tel.glsl_shaders,
+      vf: tel.vf,
+    };
   },
 
   // window & app commands

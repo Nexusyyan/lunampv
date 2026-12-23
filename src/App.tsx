@@ -4,7 +4,7 @@ import { ToastHost, type ToastItem } from "./components/ui/ToastHost";
 import { basenameFromPath, formatOffsetSeconds, formatSpeed, isSubtitlePath } from "./lib/format";
 import { I18nProvider, useI18n } from "./lib/i18n";
 import { DEFAULT_SETTINGS, EMPTY_TELEMETRY, ipc, isTauriRuntime } from "./lib/ipc";
-import { matchKeymapAction } from "./lib/keymaps";
+import { isEditableTarget, matchKeymapAction } from "./lib/keymaps";
 import { PluginRuntime } from "./lib/plugin-runtime";
 import { ThemeProvider, useTheme } from "./lib/theme";
 import type {
@@ -187,6 +187,7 @@ function MainAppWorkspace({
   const [homePluginSlotId, setHomePluginSlotId] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(Boolean(initialDrawerTab));
   const [activeDrawerTab, setActiveDrawerTab] = useState<string>(initialDrawerTab || "tracks");
+  const [statsOpen, setStatsOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [, setPluginRevision] = useState(0);
 
@@ -909,6 +910,7 @@ function MainAppWorkspace({
     await ipc.mpvCommand(["stop"]);
     canonicalMediaSourceRef.current = null;
     setDrawerOpen(false);
+    setStatsOpen(false);
     setHomePluginSlotId(null);
     setStage("home");
     lastMediaPathRef.current = "";
@@ -924,11 +926,38 @@ function MainAppWorkspace({
     await refreshHistory();
   }, [saveCurrentProgress, setStage, runtime, platform.os, refreshHistory]);
 
-  // Dual Keymap Engine global keyboard listener
+  const handleCopyCurrentSource = useCallback(() => {
+    const source = getCanonicalSourceUrl() || telemetryRef.current.path;
+    if (!source) return;
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      void navigator.clipboard
+        .writeText(source)
+        .then(() => {
+          showToast(t("stage.toastCopiedSource"), "info");
+        })
+        .catch(() => {});
+    }
+  }, [getCanonicalSourceUrl, showToast, t]);
+
+  // Suppress default WebKit/WebView2 browser context menu outside editable inputs
+  useEffect(() => {
+    const handleGlobalContextMenu = (event: MouseEvent) => {
+      if (isEditableTarget(event.target)) return;
+      event.preventDefault();
+    };
+    window.addEventListener("contextmenu", handleGlobalContextMenu);
+    return () => window.removeEventListener("contextmenu", handleGlobalContextMenu);
+  }, []);
+
+  // Dual Keymap Engine global keyboard listener (supports user custom_keymaps overrides)
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (settingsOpen || homePluginSlotId !== null) return;
-      const action = matchKeymapAction(settings.keymap_preset, event);
+      const action = matchKeymapAction(
+        settings.keymap_preset,
+        event,
+        settings.custom_keymaps
+      );
       if (!action) return;
 
       if (action === "openFile") {
@@ -1011,6 +1040,9 @@ function MainAppWorkspace({
         case "toggleDrawer":
           setDrawerOpen((prev) => !prev);
           break;
+        case "toggleStats":
+          setStatsOpen((prev) => !prev);
+          break;
       }
     };
 
@@ -1020,6 +1052,7 @@ function MainAppWorkspace({
     settingsOpen,
     homePluginSlotId,
     settings.keymap_preset,
+    settings.custom_keymaps,
     stage,
     handlePickMediaFile,
     handleTogglePlay,
@@ -1205,6 +1238,8 @@ function MainAppWorkspace({
           fullscreen={fullscreen}
           drawerOpen={drawerOpen}
           activeDrawerTab={activeDrawerTab}
+          statsOpen={statsOpen}
+          canonicalSourceUrl={getCanonicalSourceUrl()}
           settingsOpen={settingsOpen}
           nativeDragOver={nativeDragOver}
           hudOverlaySlots={hudOverlaySlots}
@@ -1212,6 +1247,8 @@ function MainAppWorkspace({
           inspectorSlots={inspectorSlots}
           onSetDrawerOpen={setDrawerOpen}
           onSetDrawerTab={setActiveDrawerTab}
+          onSetStatsOpen={setStatsOpen}
+          onCopySource={handleCopyCurrentSource}
           onReturnHome={() => void handleReturnHome()}
           onOpenSettings={(tab) => {
             setSettingsTab(tab ?? "general");

@@ -665,7 +665,56 @@ describe("core UI views", () => {
     fireEvent.click(qualityLabToolbarBtn);
     expect(screen.queryByTestId("inspector-drawer")).not.toBeInTheDocument();
 
+    // 3. Right-click opens custom CinemaContextMenu, toggles Media Info overlay, and Escape/shortcut closes it.
+    fireEvent.contextMenu(screen.getByTestId("cinema-stage-surface"), {
+      clientX: 240,
+      clientY: 180,
+    });
+    expect(screen.getByTestId("cinema-context-menu")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("menuitem", { name: /Media info/i }));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    });
+    expect(screen.getByTestId("media-info-overlay")).toBeInTheDocument();
+
+    // Keyboard shortcut toggles Media Info overlay closed cleanly.
+    fireEvent.keyDown(window, { key: "I", code: "KeyI", shiftKey: true });
+    expect(screen.queryByTestId("media-info-overlay")).not.toBeInTheDocument();
+
     pickSpy.mockRestore();
     settingsSpy.mockRestore();
+  });
+
+  it("allows recording and persisting custom shortcuts in Settings -> Keymaps", () => {
+    const onUpdateSettings = vi.fn();
+    render(
+      wrap(
+        <SettingsModal
+          open={true}
+          initialTab="keymaps"
+          settings={DEFAULT_SETTINGS}
+          platform={MAC_PLATFORM}
+          plugins={[]}
+          pluginErrors={{}}
+          settingsSlots={[]}
+          onClose={vi.fn()}
+          onUpdateSettings={onUpdateSettings}
+          onTogglePlugin={vi.fn()}
+          onTogglePluginCapability={vi.fn()}
+          onInstallPlugin={vi.fn()}
+          onUninstallPlugin={vi.fn()}
+          onShowToast={vi.fn()}
+        />
+      )
+    );
+
+    const statsBtn = screen.getByTestId("keymap-btn-toggleStats");
+    fireEvent.click(statsBtn);
+    expect(statsBtn).toHaveTextContent("Press shortcut...");
+
+    fireEvent.keyDown(window, { key: "F2", code: "F2" });
+    expect(onUpdateSettings).toHaveBeenCalledWith({
+      custom_keymaps: { toggleStats: "F2" },
+    });
   });
 });

@@ -29,6 +29,8 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
+import { CinemaContextMenu } from "../components/CinemaContextMenu";
+import { MediaInfoOverlay } from "../components/MediaInfoOverlay";
 import {
   PluginSlotIcon,
   PluginSlotMount,
@@ -47,6 +49,7 @@ import {
 } from "../lib/format";
 import { useI18n } from "../lib/i18n";
 import { ipc, isTauriRuntime } from "../lib/ipc";
+import { getEffectiveShortcutLabel } from "../lib/keymaps";
 import type {
   AppSettings,
   ChapterInfo,
@@ -72,6 +75,8 @@ interface PlaybackStageProps {
   fullscreen: boolean;
   drawerOpen: boolean;
   activeDrawerTab: string;
+  statsOpen?: boolean;
+  canonicalSourceUrl?: string | null;
   settingsOpen?: boolean;
   nativeDragOver?: boolean;
   hudOverlaySlots: RegisteredPluginSlot[];
@@ -79,6 +84,8 @@ interface PlaybackStageProps {
   inspectorSlots: RegisteredPluginSlot[];
   onSetDrawerOpen: (open: boolean) => void;
   onSetDrawerTab: (tab: string) => void;
+  onSetStatsOpen?: (open: boolean) => void;
+  onCopySource?: () => void;
   onReturnHome: () => void;
   onOpenSettings: (tab?: SettingsTabId) => void;
   onTogglePlay: () => void;
@@ -114,6 +121,8 @@ export function PlaybackStage({
   fullscreen,
   drawerOpen,
   activeDrawerTab,
+  statsOpen = false,
+  canonicalSourceUrl = null,
   settingsOpen = false,
   nativeDragOver = false,
   hudOverlaySlots,
@@ -121,6 +130,8 @@ export function PlaybackStage({
   inspectorSlots,
   onSetDrawerOpen,
   onSetDrawerTab,
+  onSetStatsOpen,
+  onCopySource,
   onReturnHome,
   onOpenSettings,
   onTogglePlay,
@@ -149,6 +160,7 @@ export function PlaybackStage({
   const [hudVisible, setHudVisible] = useState(true);
   const [isHoveringHud, setIsHoveringHud] = useState(false);
   const [activePopover, setActivePopover] = useState<ActivePopover>(null);
+  const [contextMenuPos, setContextMenuPos] = useState<{ x: number; y: number } | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const [isAdjustingVolume, setIsAdjustingVolume] = useState(false);
   const volumeFadeTimerRef = useRef<number | null>(null);
@@ -180,6 +192,7 @@ export function PlaybackStage({
     isHoveringHud ||
     drawerOpen ||
     activePopover !== null ||
+    contextMenuPos !== null ||
     settingsOpen ||
     dragActive ||
     settings.auto_hide_ms <= 0;
@@ -304,6 +317,10 @@ export function PlaybackStage({
 
   // Stage click vs double-click handling
   const handleStageClick = () => {
+    if (contextMenuPos !== null) {
+      setContextMenuPos(null);
+      return;
+    }
     if (activePopover !== null) {
       setActivePopover(null);
       return;
@@ -318,6 +335,14 @@ export function PlaybackStage({
       onTogglePlay();
       wakeHud();
     }, 200);
+  };
+
+  const handleStageContextMenu = (event: ReactMouseEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setActivePopover(null);
+    setContextMenuPos({ x: event.clientX, y: event.clientY });
+    wakeHud();
   };
 
   const handleStageDoubleClick = () => {
@@ -525,6 +550,54 @@ export function PlaybackStage({
     }
   };
 
+  const shortcutLabels = useMemo(
+    () => ({
+      playPause: getEffectiveShortcutLabel(
+        settings.keymap_preset,
+        "playPause",
+        platform.os,
+        settings.custom_keymaps
+      ),
+      mute: getEffectiveShortcutLabel(
+        settings.keymap_preset,
+        "mute",
+        platform.os,
+        settings.custom_keymaps
+      ),
+      screenshot: getEffectiveShortcutLabel(
+        settings.keymap_preset,
+        "screenshot",
+        platform.os,
+        settings.custom_keymaps
+      ),
+      fullscreen: getEffectiveShortcutLabel(
+        settings.keymap_preset,
+        "fullscreen",
+        platform.os,
+        settings.custom_keymaps
+      ),
+      toggleStats: getEffectiveShortcutLabel(
+        settings.keymap_preset,
+        "toggleStats",
+        platform.os,
+        settings.custom_keymaps
+      ),
+      toggleDrawer: getEffectiveShortcutLabel(
+        settings.keymap_preset,
+        "toggleDrawer",
+        platform.os,
+        settings.custom_keymaps
+      ),
+      openSettings: getEffectiveShortcutLabel(
+        settings.keymap_preset,
+        "openSettings",
+        platform.os,
+        settings.custom_keymaps
+      ),
+    }),
+    [settings.keymap_preset, settings.custom_keymaps, platform.os]
+  );
+
   const mediaTitle =
     telemetry.media_title || basenameFromPath(telemetry.filename || telemetry.path) || t("app.name");
   const progressPct = formatProgressPercent(telemetry.time_pos, telemetry.duration);
@@ -611,15 +684,55 @@ export function PlaybackStage({
         </div>
       )}
 
-      {/* Transparent click/dblclick hit area over native libmpv video */}
+      {/* Transparent click/dblclick/context-menu hit area over native libmpv video */}
       <div
         role="presentation"
+        data-testid="cinema-stage-surface"
         onClick={handleStageClick}
         onDoubleClick={handleStageDoubleClick}
+        onContextMenu={handleStageContextMenu}
         className={cn(
           "fixed inset-0 z-10",
           hudVisible ? "cursor-default" : "cursor-none"
         )}
+      />
+
+      {/* Shift+I / Context-Menu Media Info & Live Playback Telemetry Overlay */}
+      <MediaInfoOverlay
+        open={statsOpen}
+        telemetry={telemetry}
+        canonicalSourceUrl={canonicalSourceUrl}
+        shortcutLabel={shortcutLabels.toggleStats}
+        onClose={() => onSetStatsOpen?.(false)}
+      />
+
+      {/* Custom Cinema Right-Click Context Menu */}
+      <CinemaContextMenu
+        position={contextMenuPos}
+        paused={telemetry.pause}
+        muted={telemetry.mute}
+        speed={telemetry.speed}
+        fullscreen={fullscreen}
+        drawerOpen={drawerOpen}
+        statsOpen={statsOpen}
+        hasSource={Boolean(canonicalSourceUrl || telemetry.path)}
+        shortcuts={shortcutLabels}
+        onClose={() => setContextMenuPos(null)}
+        onTogglePlay={onTogglePlay}
+        onToggleMute={onToggleMute}
+        onSetSpeed={onSetSpeed}
+        onOpenTracks={() => {
+          onSetDrawerTab("tracks");
+          onSetDrawerOpen(true);
+        }}
+        onPickSubtitle={onPickSubtitle}
+        onScreenshot={onScreenshot}
+        onToggleFullscreen={onToggleFullscreen}
+        onToggleStats={() => onSetStatsOpen?.(!statsOpen)}
+        onToggleDrawer={() => onSetDrawerOpen(!drawerOpen)}
+        onCopySource={() => onCopySource?.()}
+        onOpenSettings={() => onOpenSettings("general")}
+        onReturnHome={onReturnHome}
       />
 
       {/* Plugin hud-overlay slot layer (pointer-events: none, above video, below HUD) */}

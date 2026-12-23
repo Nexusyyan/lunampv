@@ -10,6 +10,7 @@ import {
   Monitor,
   Puzzle,
   RefreshCw,
+  RotateCcw,
   Sliders,
   Trash2,
   X,
@@ -29,7 +30,12 @@ import { cn } from "../lib/cn";
 import { formatBytes } from "../lib/format";
 import { useI18n } from "../lib/i18n";
 import { ipc } from "../lib/ipc";
-import { formatDisplayKey, getKeymapBindings } from "../lib/keymaps";
+import {
+  formatDisplayKey,
+  formatKeyboardEventToCombo,
+  getEffectiveKeymapBindings,
+  type KeymapAction,
+} from "../lib/keymaps";
 import { useTheme } from "../lib/theme";
 import type {
   AppSettings,
@@ -98,6 +104,7 @@ export function SettingsModal({
   const [applyingUpdate, setApplyingUpdate] = useState(false);
   const [updateCheck, setUpdateCheck] = useState<UpdateCheckResult | null>(null);
   const [updateProgress, setUpdateProgress] = useState<UpdaterProgressEvent | null>(null);
+  const [recordingAction, setRecordingAction] = useState<KeymapAction | null>(null);
 
   useEffect(() => {
     setActiveTab(initialTab);
@@ -293,7 +300,65 @@ export function SettingsModal({
     return plugins.find((p) => p.id === activePluginSlot.pluginId) ?? null;
   }, [activePluginSlot, plugins]);
 
-  const keymapBindings = getKeymapBindings(settings.keymap_preset);
+  const keymapBindings = useMemo(
+    () => getEffectiveKeymapBindings(settings.keymap_preset, settings.custom_keymaps),
+    [settings.keymap_preset, settings.custom_keymaps]
+  );
+
+  const customKeymapCount = Object.keys(settings.custom_keymaps ?? {}).length;
+
+  useEffect(() => {
+    if (!open || activeTab !== "keymaps") {
+      setRecordingAction(null);
+    }
+  }, [open, activeTab]);
+
+  useEffect(() => {
+    if (!recordingAction) return;
+    const handleKeyCapture = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "Escape") {
+        setRecordingAction(null);
+        return;
+      }
+      if (e.key === "Backspace" || e.key === "Delete") {
+        const next = { ...(settings.custom_keymaps ?? {}) };
+        delete next[recordingAction];
+        onUpdateSettings({ custom_keymaps: next });
+        setRecordingAction(null);
+        return;
+      }
+      const combo = formatKeyboardEventToCombo(e);
+      if (!combo) return;
+
+      const currentSpec = keymapBindings.find((b) => b.action === recordingAction);
+      const next = { ...(settings.custom_keymaps ?? {}) };
+      const conflict = keymapBindings.find(
+        (b) =>
+          b.action !== recordingAction &&
+          b.displayKey.toLowerCase() === combo.toLowerCase()
+      );
+      if (conflict) {
+        delete next[conflict.action];
+      }
+      if (currentSpec && currentSpec.defaultDisplayKey.toLowerCase() === combo.toLowerCase()) {
+        delete next[recordingAction];
+      } else {
+        next[recordingAction] = combo;
+      }
+      onUpdateSettings({ custom_keymaps: next });
+      if (conflict) {
+        onShowToast(
+          t("settings.keymaps.conflict", { action: t(conflict.labelKey) }),
+          "info"
+        );
+      }
+      setRecordingAction(null);
+    };
+    window.addEventListener("keydown", handleKeyCapture, true);
+    return () => window.removeEventListener("keydown", handleKeyCapture, true);
+  }, [recordingAction, settings.custom_keymaps, keymapBindings, onUpdateSettings, onShowToast, t]);
 
   return (
     <dialog
@@ -599,7 +664,7 @@ export function SettingsModal({
 
           {/* KEYMAPS */}
           {activeTab === "keymaps" && (
-            <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-3.5">
               <SettingsGroup>
                 <SettingRow title={t("settings.keymaps.preset")}>
                   <SegmentedControl<KeymapPresetId>
@@ -614,23 +679,83 @@ export function SettingsModal({
                 </SettingRow>
               </SettingsGroup>
 
+              <div className="flex items-center justify-between gap-2 px-0.5">
+                <span className="text-[12px] text-[var(--luna-text-muted)]">
+                  {t("settings.keymaps.hint")}
+                </span>
+                {customKeymapCount > 0 && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      setRecordingAction(null);
+                      onUpdateSettings({ custom_keymaps: {} });
+                    }}
+                    className="h-7 px-2 text-[12px] shrink-0"
+                  >
+                    <RotateCcw size={12} />
+                    <span>{t("settings.keymaps.resetAll")}</span>
+                  </Button>
+                )}
+              </div>
+
               <div className="rounded-[var(--radius-md)] border border-[var(--luna-border)] overflow-hidden">
                 <div className="grid grid-cols-[1fr_auto] px-3.5 py-2 bg-[var(--luna-surface-subtle)] text-[11.5px] font-medium text-[var(--luna-text-muted)] border-b border-[var(--luna-border)]">
                   <span>{t("settings.keymaps.action")}</span>
                   <span>{t("settings.keymaps.shortcut")}</span>
                 </div>
                 <div className="divide-y divide-[var(--luna-border)]">
-                  {keymapBindings.map((spec) => (
-                    <div
-                      key={`${settings.keymap_preset}-${spec.action}`}
-                      className="grid grid-cols-[1fr_auto] items-center px-3.5 py-1.5 text-[12.5px]"
-                    >
-                      <span className="text-[var(--luna-text-primary)]">{t(spec.labelKey)}</span>
-                      <kbd className="luna-telemetry px-2 py-0.5 rounded-[var(--radius-xs)] bg-[var(--luna-surface-subtle)] border border-[var(--luna-border)] text-[var(--luna-text-secondary)]">
-                        {formatDisplayKey(spec.displayKey, platform.os)}
-                      </kbd>
-                    </div>
-                  ))}
+                  {keymapBindings.map((spec) => {
+                    const isRecording = recordingAction === spec.action;
+                    return (
+                      <div
+                        key={`${settings.keymap_preset}-${spec.action}`}
+                        className="grid grid-cols-[1fr_auto] items-center gap-2 px-3.5 py-1.5 text-[12.5px]"
+                      >
+                        <span className="text-[var(--luna-text-primary)] truncate">
+                          {t(spec.labelKey)}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          {spec.isCustom && !isRecording && (
+                            <button
+                              type="button"
+                              aria-label={t("settings.keymaps.resetOne")}
+                              title={t("settings.keymaps.resetOne")}
+                              onClick={() => {
+                                const next = { ...(settings.custom_keymaps ?? {}) };
+                                delete next[spec.action];
+                                onUpdateSettings({ custom_keymaps: next });
+                              }}
+                              className="w-6 h-6 rounded-[var(--radius-xs)] border-0 bg-transparent text-[var(--luna-text-muted)] hover:bg-[var(--luna-surface-hover)] hover:text-[var(--luna-text-primary)] flex items-center justify-center cursor-pointer"
+                            >
+                              <RotateCcw size={12} />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            data-testid={`keymap-btn-${spec.action}`}
+                            onClick={() =>
+                              setRecordingAction((prev) =>
+                                prev === spec.action ? null : spec.action
+                              )
+                            }
+                            className={cn(
+                              "luna-telemetry min-w-[64px] px-2.5 py-1 rounded-[var(--radius-xs)] border text-[12px] cursor-pointer text-center",
+                              isRecording
+                                ? "bg-[var(--luna-accent)]/15 border-[var(--luna-accent)] text-[var(--luna-accent)] font-semibold"
+                                : spec.isCustom
+                                  ? "bg-[var(--luna-accent)]/10 border-[var(--luna-accent)]/40 text-[var(--luna-accent)] hover:border-[var(--luna-accent)]"
+                                  : "bg-[var(--luna-surface-subtle)] border-[var(--luna-border)] text-[var(--luna-text-secondary)] hover:border-[var(--luna-border-strong)] hover:text-[var(--luna-text-primary)]"
+                            )}
+                          >
+                            {isRecording
+                              ? t("settings.keymaps.pressKey")
+                              : formatDisplayKey(spec.displayKey, platform.os)}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             </div>

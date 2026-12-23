@@ -1,6 +1,7 @@
 //! Application settings model, partial patch merging, and platform defaults.
 
 use serde::{Deserialize, Deserializer, Serialize};
+use std::collections::BTreeMap;
 
 pub const SETTINGS_SCHEMA_VERSION: u32 = 1;
 pub const DEFAULT_AUTO_HIDE_MS: u64 = 2400;
@@ -106,6 +107,8 @@ pub struct AppSettings {
     pub update_proxy_enabled: bool,
     #[serde(default, alias = "customMpvOptions")]
     pub custom_mpv_options: Vec<String>,
+    #[serde(default, alias = "customKeymaps")]
+    pub custom_keymaps: BTreeMap<String, String>,
     #[serde(default, alias = "windowX")]
     pub window_x: Option<i32>,
     #[serde(default, alias = "windowY")]
@@ -138,6 +141,7 @@ impl Default for AppSettings {
             muted: false,
             update_proxy_enabled: false,
             custom_mpv_options: Vec::new(),
+            custom_keymaps: BTreeMap::new(),
             window_x: None,
             window_y: None,
             window_width: None,
@@ -189,6 +193,8 @@ pub struct SettingsPatch {
     pub update_proxy_enabled: Option<bool>,
     #[serde(alias = "customMpvOptions")]
     pub custom_mpv_options: Option<Vec<String>>,
+    #[serde(alias = "customKeymaps")]
+    pub custom_keymaps: Option<BTreeMap<String, String>>,
     #[serde(alias = "windowX")]
     pub window_x: Option<i32>,
     #[serde(alias = "windowY")]
@@ -251,6 +257,9 @@ impl AppSettings {
         }
         if let Some(v) = patch.custom_mpv_options {
             self.custom_mpv_options = v;
+        }
+        if let Some(v) = patch.custom_keymaps {
+            self.custom_keymaps = v;
         }
         if let Some(v) = patch.window_x {
             self.window_x = Some(v);
@@ -346,6 +355,27 @@ impl AppSettings {
             .iter()
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
+            .collect();
+
+        self.custom_keymaps = self
+            .custom_keymaps
+            .iter()
+            .filter_map(|(k, v)| {
+                let ck = k.trim();
+                let cv = v.trim();
+                if ck.is_empty()
+                    || cv.is_empty()
+                    || ck.len() > 64
+                    || cv.len() > 64
+                    || ck.chars().any(char::is_control)
+                    || cv.chars().any(char::is_control)
+                {
+                    None
+                } else {
+                    Some((ck.to_string(), cv.to_string()))
+                }
+            })
+            .take(64)
             .collect();
 
         self.window_width = self

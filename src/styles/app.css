@@ -139,8 +139,8 @@ html[data-stage="cinema"] #root {
 }
 
 .luna-cinema-hud-blur {
-  backdrop-filter: blur(26px) saturate(165%);
-  -webkit-backdrop-filter: blur(26px) saturate(165%);
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
 }
 
 .luna-cinema-hud-win {
@@ -165,8 +165,8 @@ html[data-stage="cinema"] #root {
 }
 
 .luna-cinema-drawer-blur {
-  backdrop-filter: blur(26px) saturate(120%);
-  -webkit-backdrop-filter: blur(26px) saturate(120%);
+  backdrop-filter: blur(20px) saturate(130%);
+  -webkit-backdrop-filter: blur(20px) saturate(130%);
 }
 
 .luna-hud-frame {

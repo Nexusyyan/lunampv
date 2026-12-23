@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { formatDisplayKey, getKeymapBindings, matchKeymapAction } from "../lib/keymaps";
+import {
+  formatDisplayKey,
+  formatKeyboardEventToCombo,
+  getKeymapBindings,
+  matchKeymapAction,
+} from "../lib/keymaps";
 
 describe("dual keymap engine", () => {
   it("matches modern IINA preset shortcuts", () => {
@@ -19,6 +24,7 @@ describe("dual keymap engine", () => {
     expect(matchKeymapAction("iina", { key: "o", metaKey: true })).toBe("openFile");
     expect(matchKeymapAction("iina", { key: ",", ctrlKey: true })).toBe("openSettings");
     expect(matchKeymapAction("iina", { key: "i" })).toBe("toggleDrawer");
+    expect(matchKeymapAction("iina", { key: "I", shiftKey: true })).toBe("toggleStats");
   });
 
   it("matches classic PotPlayer preset shortcuts", () => {
@@ -61,5 +67,17 @@ describe("dual keymap engine", () => {
     expect(formatDisplayKey("Alt + H", "macos")).toBe("\u2325 H");
     expect(formatDisplayKey("Cmd/Ctrl + O", "windows")).toBe("Ctrl + O");
     expect(formatDisplayKey("Space", "windows")).toBe("Space");
+  });
+
+  it("supports custom user keymap overrides and combo formatting", () => {
+    expect(formatKeyboardEventToCombo({ key: "i", code: "KeyI", shiftKey: true })).toBe(
+      "Shift + I"
+    );
+    expect(formatKeyboardEventToCombo({ key: "F2", code: "F2" })).toBe("F2");
+    expect(formatKeyboardEventToCombo({ key: "Shift", shiftKey: true })).toBeNull();
+
+    const custom = { toggleStats: "F2" };
+    expect(matchKeymapAction("iina", { key: "F2", code: "F2" }, custom)).toBe("toggleStats");
+    expect(matchKeymapAction("iina", { key: "I", shiftKey: true }, custom)).toBeNull();
   });
 });

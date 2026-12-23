@@ -21,7 +21,8 @@ export type KeymapAction =
   | "subDelayUp"
   | "openFile"
   | "openSettings"
-  | "toggleDrawer";
+  | "toggleDrawer"
+  | "toggleStats";
 
 export interface KeyBindingSpec {
   action: KeymapAction;
@@ -177,6 +178,12 @@ export const IINA_BINDINGS: KeyBindingSpec[] = [
     displayKey: "I",
     match: (e) => keyLower(e) === "i" && noMods(e),
   },
+  {
+    action: "toggleStats",
+    labelKey: "keymap.toggleStats",
+    displayKey: "Shift + I",
+    match: (e) => keyLower(e) === "i" && onlyShift(e),
+  },
 ];
 
 export const POTPLAYER_BINDINGS: KeyBindingSpec[] = [
@@ -294,10 +301,166 @@ export const POTPLAYER_BINDINGS: KeyBindingSpec[] = [
     displayKey: "F6",
     match: (e) => e.key === "F6" && noMods(e),
   },
+  {
+    action: "toggleStats",
+    labelKey: "keymap.toggleStats",
+    displayKey: "Shift + I",
+    match: (e) => keyLower(e) === "i" && onlyShift(e),
+  },
 ];
+
+export interface EffectiveKeyBinding extends KeyBindingSpec {
+  defaultDisplayKey: string;
+  isCustom: boolean;
+}
+
+const MODIFIER_ONLY_KEYS = new Set(["Shift", "Control", "Meta", "Alt", "OS", "AltGraph"]);
+
+const KEY_TO_TOKEN: Record<string, string> = {
+  " ": "Space",
+  Spacebar: "Space",
+  Enter: "Enter",
+  ArrowLeft: "Left",
+  ArrowRight: "Right",
+  ArrowUp: "Up",
+  ArrowDown: "Down",
+  Backspace: "Backspace",
+  Tab: "Tab",
+  Home: "Home",
+  End: "End",
+  PageUp: "PageUp",
+  PageDown: "PageDown",
+};
+
+const CODE_TO_KEY_TOKEN: Record<string, string> = {
+  Space: "Space",
+  Minus: "-",
+  Equal: "=",
+  BracketLeft: "[",
+  BracketRight: "]",
+  Backslash: "\\",
+  Semicolon: ";",
+  Quote: "'",
+  Comma: ",",
+  Period: ".",
+  Slash: "/",
+  Backquote: "`",
+};
+
+function normalizeKeyTokenFromEvent(e: KeyboardEventLike): string | null {
+  if (!e.key || MODIFIER_ONLY_KEYS.has(e.key) || e.key === "Escape") {
+    return null;
+  }
+  if (e.code === "Space" || e.key === " ") return "Space";
+  if (e.key in KEY_TO_TOKEN) return KEY_TO_TOKEN[e.key];
+  if (/^F([1-9]|1[0-2])$/i.test(e.key)) return e.key.toUpperCase();
+  if (e.code && /^Key([A-Z])$/.test(e.code)) {
+    return e.code.slice(3).toUpperCase();
+  }
+  if (e.code && /^Digit([0-9])$/.test(e.code)) {
+    return e.code.slice(5);
+  }
+  if (e.code && e.code in CODE_TO_KEY_TOKEN) {
+    return CODE_TO_KEY_TOKEN[e.code];
+  }
+  if (e.key.length === 1) {
+    return e.key.toUpperCase();
+  }
+  return e.key;
+}
+
+export function formatKeyboardEventToCombo(event: KeyboardEventLike): string | null {
+  const keyToken = normalizeKeyTokenFromEvent(event);
+  if (!keyToken) return null;
+  const parts: string[] = [];
+  if (event.metaKey || event.ctrlKey) parts.push("Cmd/Ctrl");
+  if (event.altKey) parts.push("Alt");
+  if (event.shiftKey) parts.push("Shift");
+  parts.push(keyToken);
+  return parts.join(" + ");
+}
+
+export function matchKeyCombo(combo: string, event: KeyboardEventLike): boolean {
+  const trimmed = combo.trim();
+  if (!trimmed) return false;
+  const tokens = trimmed
+    .split("+")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (tokens.length === 0) return false;
+
+  let reqPrimary = false;
+  let reqAlt = false;
+  let reqShift = false;
+  let keyToken = "";
+
+  for (const tok of tokens) {
+    const low = tok.toLowerCase();
+    if (low === "cmd/ctrl" || low === "cmd" || low === "ctrl" || low === "meta") {
+      reqPrimary = true;
+    } else if (low === "alt" || low === "option") {
+      reqAlt = true;
+    } else if (low === "shift") {
+      reqShift = true;
+    } else {
+      keyToken = tok;
+    }
+  }
+  if (!keyToken) return false;
+
+  const hasPrimary = Boolean(event.metaKey || event.ctrlKey);
+  const hasAlt = Boolean(event.altKey);
+  const hasShift = Boolean(event.shiftKey);
+
+  // Shifted punctuation characters (e.g. "<", ">", "?") inherently hold Shift on most layouts.
+  const isShiftedPunct = keyToken.length === 1 && "<>?!@#$%^&*()_+{}|:\"~".includes(keyToken);
+  if (hasPrimary !== reqPrimary || hasAlt !== reqAlt) return false;
+  if (!isShiftedPunct && hasShift !== reqShift) return false;
+
+  const eventToken = normalizeKeyTokenFromEvent(event);
+  if (eventToken && eventToken.toLowerCase() === keyToken.toLowerCase()) {
+    return true;
+  }
+  return event.key.toLowerCase() === keyToken.toLowerCase();
+}
 
 export function getKeymapBindings(preset: KeymapPresetId): KeyBindingSpec[] {
   return preset === "potplayer" ? POTPLAYER_BINDINGS : IINA_BINDINGS;
+}
+
+export function getEffectiveKeymapBindings(
+  preset: KeymapPresetId,
+  customKeymaps?: Record<string, string> | null
+): EffectiveKeyBinding[] {
+  const base = getKeymapBindings(preset);
+  const overrides = customKeymaps ?? {};
+  return base.map((spec) => {
+    const customCombo = overrides[spec.action]?.trim();
+    if (customCombo) {
+      return {
+        ...spec,
+        displayKey: customCombo,
+        defaultDisplayKey: spec.displayKey,
+        isCustom: true,
+        match: (ev) => matchKeyCombo(customCombo, ev),
+      };
+    }
+    return {
+      ...spec,
+      defaultDisplayKey: spec.displayKey,
+      isCustom: false,
+    };
+  });
+}
+
+export function getEffectiveShortcutLabel(
+  preset: KeymapPresetId,
+  action: KeymapAction,
+  os: "macos" | "windows" | "linux",
+  customKeymaps?: Record<string, string> | null
+): string {
+  const found = getEffectiveKeymapBindings(preset, customKeymaps).find((b) => b.action === action);
+  return found ? formatDisplayKey(found.displayKey, os) : "";
 }
 
 const MAC_KEY_TOKENS: Record<string, string> = {
@@ -342,14 +505,21 @@ export function isEditableTarget(target: EventTarget | null | undefined): boolea
 
 export function matchKeymapAction(
   preset: KeymapPresetId,
-  event: KeyboardEventLike
+  event: KeyboardEventLike,
+  customKeymaps?: Record<string, string> | null
 ): KeymapAction | null {
   if (isEditableTarget(event.target)) {
     return null;
   }
-  const bindings = getKeymapBindings(preset);
+  const bindings = getEffectiveKeymapBindings(preset, customKeymaps);
+  // Check customized bindings first so user overrides take priority over preset defaults.
   for (const spec of bindings) {
-    if (spec.match(event)) {
+    if (spec.isCustom && spec.match(event)) {
+      return spec.action;
+    }
+  }
+  for (const spec of bindings) {
+    if (!spec.isCustom && spec.match(event)) {
       return spec.action;
     }
   }

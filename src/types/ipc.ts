@@ -28,6 +28,7 @@ export interface AppSettings {
   window_height?: number | null;
   window_maximized?: boolean;
   custom_mpv_options: string[];
+  custom_keymaps?: Record<string, string>;
 }
 
 export type SettingsPatch = Partial<AppSettings>;
@@ -76,6 +77,47 @@ export interface MpvTelemetry {
   idle_active: boolean;
   path: string;
   last_error?: string | null;
+}
+
+export interface MpvMediaStats {
+  file_format: string;
+  file_size: number;
+  video_codec: string;
+  video_format: string;
+  video_pixel_format: string;
+  video_width: number;
+  video_height: number;
+  osd_width: number;
+  osd_height: number;
+  container_fps: number;
+  estimated_vf_fps: number;
+  display_fps: number;
+  video_bitrate: number;
+  colormatrix: string;
+  primaries: string;
+  gamma: string;
+  sig_peak: number;
+  audio_codec: string;
+  audio_channels: number;
+  audio_sample_rate: number;
+  audio_format: string;
+  audio_bitrate: number;
+  current_vo: string;
+  gpu_api: string;
+  gpu_context: string;
+  hwdec_current: string;
+  video_sync: string;
+  avsync: number;
+  vo_drop: number;
+  dec_drop: number;
+  vo_delayed: number;
+  mistimed_frames: number;
+  cache_duration: number;
+  cache_fw_bytes: number;
+  cache_buffering_state: number;
+  paused_for_cache: boolean;
+  glsl_shaders: string;
+  vf: string;
 }
 
 export interface TrackInfo {
