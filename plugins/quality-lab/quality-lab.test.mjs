@@ -21,6 +21,7 @@ import {
   moveChainItem,
   normalizeTelemetry,
   resolveAbToggleTarget,
+  resolveDefaultConcurrentFrames,
   resolvePresetShaders,
   resolveVpyScriptInfo,
   stripVapourSynthFilter,
@@ -275,6 +276,12 @@ test("custom shader chain deduplicates, validates extensions, and reorders", () 
 });
 
 test("VapourSynth VF builder, parser, and origin resolver work across Windows and POSIX paths", () => {
+  assert.equal(resolveDefaultConcurrentFrames(2), 4);
+  assert.equal(resolveDefaultConcurrentFrames(4), 4);
+  assert.equal(resolveDefaultConcurrentFrames(6), 6);
+  assert.equal(resolveDefaultConcurrentFrames(10), 8);
+
+  const expectedConcurrent = resolveDefaultConcurrentFrames();
   const vf1 = buildVapourSynthVf(
     "mvtools-60",
     "D:\\Media\\vs\\mvtools_60.vpy",
@@ -282,7 +289,7 @@ test("VapourSynth VF builder, parser, and origin resolver work across Windows an
   );
   assert.equal(
     vf1,
-    "format=yuv420p,vapoursynth=file=D\\:/Media/vs/mvtools_60.vpy:buffered-frames=4:concurrent-frames=8",
+    `format=yuv420p,vapoursynth=file=D\\:/Media/vs/mvtools_60.vpy:buffered-frames=4:concurrent-frames=${expectedConcurrent}`,
   );
 
   const parsedWin = extractVapourSynthScript(vf1);
@@ -294,11 +301,20 @@ test("VapourSynth VF builder, parser, and origin resolver work across Windows an
     "mvtools-display",
     "/opt/vs/mvtools_display.vpy",
     vf1,
+    { concurrentFrames: 8 },
   );
   assert.equal(
     vf2,
     "format=yuv420p,vapoursynth=file=/opt/vs/mvtools_display.vpy:buffered-frames=4:concurrent-frames=8",
   );
+
+  const winTelemetry = normalizeTelemetry({
+    glsl_shaders: "C:\\shaders\\a.glsl;D:\\shaders\\b.glsl",
+  });
+  assert.deepEqual(winTelemetry.glslShaders, [
+    "C:\\shaders\\a.glsl",
+    "D:\\shaders\\b.glsl",
+  ]);
 
   assert.equal(stripVapourSynthFilter(vf2), "format=yuv420p");
   assert.equal(buildVapourSynthVf("off", null, vf2), "format=yuv420p");

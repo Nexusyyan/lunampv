@@ -468,6 +468,18 @@ export function stripVapourSynthFilter(currentVf) {
   return kept.join(",");
 }
 
+export function resolveDefaultConcurrentFrames(hwCoresOverride) {
+  const hwCores =
+    typeof hwCoresOverride === "number" && hwCoresOverride > 0
+      ? Math.round(hwCoresOverride)
+      : typeof navigator !== "undefined" &&
+          typeof navigator.hardwareConcurrency === "number" &&
+          navigator.hardwareConcurrency > 0
+        ? Math.round(navigator.hardwareConcurrency)
+        : 8;
+  return Math.min(8, Math.max(4, hwCores));
+}
+
 export function buildVapourSynthVf(mode, scriptPath, currentVf = "", options = {}) {
   const cleaned = stripVapourSynthFilter(currentVf);
   if (!mode || mode === "off") {
@@ -480,13 +492,7 @@ export function buildVapourSynthVf(mode, scriptPath, currentVf = "", options = {
     typeof options.bufferedFrames === "number" && options.bufferedFrames >= 1
       ? Math.round(options.bufferedFrames)
       : 4;
-  const hwCores =
-    typeof navigator !== "undefined" &&
-    typeof navigator.hardwareConcurrency === "number" &&
-    navigator.hardwareConcurrency > 0
-      ? Math.round(navigator.hardwareConcurrency)
-      : 8;
-  const defaultConcurrent = Math.min(8, Math.max(4, hwCores));
+  const defaultConcurrent = resolveDefaultConcurrentFrames();
   const concurrentFrames =
     typeof options.concurrentFrames === "number" && options.concurrentFrames >= 1
       ? Math.round(options.concurrentFrames)
