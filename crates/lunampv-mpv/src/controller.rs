@@ -6,8 +6,8 @@ use crate::ffi::{
 };
 use crate::types::{
     BenchmarkAccumulator, BenchmarkReport, ChapterInfo, MpvError, MpvInitConfig, MpvInitInfo,
-    MpvTelemetry, Result, TrackInfo, format_http_headers, parse_chapter_list, parse_custom_option,
-    parse_track_list, validate_screenshot_mode,
+    MpvTelemetry, Result, TrackInfo, format_extra_http_headers, parse_chapter_list,
+    parse_custom_option, parse_track_list, validate_screenshot_mode,
 };
 use chrono::Local;
 use serde_json::Value;
@@ -155,6 +155,11 @@ impl MpvInstance {
         inst.set_option_best_effort("input-builtin-drag-and-drop", "no");
         inst.set_option_best_effort("input-builtin-dragging", "no");
         inst.set_option_best_effort("auto-window-resize", "no");
+        inst.set_option_best_effort("ytdl", "no");
+        // Prefer battle-tested FFmpeg libavformat HTTP over mpv's experimental stream_curl
+        // (avoids HTTP/2 framing stalls and dual-stream DASH timeouts on edge CDNs).
+        inst.set_option_best_effort("curl-enabled", "no");
+        inst.set_option_best_effort("network-timeout", "20");
         inst.set_option("keep-open", "yes")?;
         inst.set_option("idle", "yes")?;
 
@@ -412,6 +417,8 @@ impl MpvInstance {
         let empty_arr = Value::Array(Vec::new());
         let _ = self.set_property_node("audio-files", &empty_arr);
         let _ = self.set_property_node("http-header-fields", &empty_arr);
+        let _ = self.set_property_string("referrer", "");
+        let _ = self.set_property_string("user-agent", "");
         let _ = self.set_property_string("force-media-title", "");
 
         match start_time {
@@ -442,17 +449,22 @@ impl MpvInstance {
 
         let _ = self.set_property_string("start", "none");
 
-        // Apply standard User-Agent and Referer properties alongside full http-header-fields.
+        // Apply dedicated User-Agent and Referer properties (resetting stale values when absent)
+        // and pass only additional custom headers via http-header-fields to avoid duplicate headers.
+        let mut user_agent = String::new();
+        let mut referrer = String::new();
         for (k, v) in headers {
-            let clean_v = v.replace(['\r', '\n'], "");
+            let clean_v = v.replace(['\r', '\n'], "").trim().to_string();
             if k.eq_ignore_ascii_case("user-agent") {
-                let _ = self.set_property_string("user-agent", clean_v.trim());
+                user_agent = clean_v;
             } else if k.eq_ignore_ascii_case("referer") || k.eq_ignore_ascii_case("referrer") {
-                let _ = self.set_property_string("referrer", clean_v.trim());
+                referrer = clean_v;
             }
         }
+        let _ = self.set_property_string("user-agent", &user_agent);
+        let _ = self.set_property_string("referrer", &referrer);
 
-        let header_lines: Vec<Value> = format_http_headers(headers)
+        let header_lines: Vec<Value> = format_extra_http_headers(headers)
             .into_iter()
             .map(Value::String)
             .collect();

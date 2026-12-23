@@ -527,6 +527,30 @@ pub fn format_http_headers(headers: &HashMap<String, String>) -> Vec<String> {
         .collect()
 }
 
+/// Convert non-standard HTTP headers into sorted `"Name: Value"` lines for mpv `http-header-fields`,
+/// omitting `User-Agent` and `Referer`/`Referrer` because libmpv emits those from dedicated properties.
+pub fn format_extra_http_headers(headers: &HashMap<String, String>) -> Vec<String> {
+    let mut pairs: Vec<(&String, &String)> = headers.iter().collect();
+    pairs.sort_by(|a, b| a.0.cmp(b.0));
+
+    pairs
+        .into_iter()
+        .filter_map(|(k, v)| {
+            let clean_k = k.replace(['\r', '\n'], "").trim().to_string();
+            let clean_v = v.replace(['\r', '\n'], "").trim().to_string();
+            if clean_k.is_empty()
+                || clean_k.eq_ignore_ascii_case("user-agent")
+                || clean_k.eq_ignore_ascii_case("referer")
+                || clean_k.eq_ignore_ascii_case("referrer")
+            {
+                None
+            } else {
+                Some(format!("{clean_k}: {clean_v}"))
+            }
+        })
+        .collect()
+}
+
 /// Parse a user-supplied mpv option string (`"--deband=yes"`, `"deband=yes"`, or `"deband"`).
 pub fn parse_custom_option(raw: &str) -> Option<(String, String)> {
     let trimmed = raw.trim().trim_start_matches("--").trim();

@@ -11,9 +11,9 @@ pub use ffi::{
 };
 pub use types::{
     BenchmarkAccumulator, BenchmarkReport, ChapterInfo, MpvError, MpvInitConfig, MpvInitInfo,
-    MpvTelemetry, Result, TrackInfo, format_http_headers, format_shader_list,
-    format_shader_list_with_sep, parse_chapter_list, parse_custom_option, parse_track_list,
-    validate_screenshot_mode,
+    MpvTelemetry, Result, TrackInfo, format_extra_http_headers, format_http_headers,
+    format_shader_list, format_shader_list_with_sep, parse_chapter_list, parse_custom_option,
+    parse_track_list, validate_screenshot_mode,
 };
 
 #[cfg(test)]
@@ -124,11 +124,15 @@ mod tests {
         let mut headers = HashMap::new();
         headers.insert("Referer".to_string(), "https://example.com\r\nX-Injected: 1".to_string());
         headers.insert("User-Agent".to_string(), "LunaMPV/0.1".to_string());
+        headers.insert("Origin".to_string(), "https://example.com".to_string());
         let formatted = format_http_headers(&headers);
-        assert_eq!(formatted.len(), 2);
-        assert!(!formatted[0].contains('\r'));
-        assert!(!formatted[0].contains('\n'));
-        assert_eq!(formatted[1], "User-Agent: LunaMPV/0.1");
+        assert_eq!(formatted.len(), 3);
+        assert!(!formatted[1].contains('\r'));
+        assert!(!formatted[1].contains('\n'));
+        assert_eq!(formatted[2], "User-Agent: LunaMPV/0.1");
+
+        let extra = format_extra_http_headers(&headers);
+        assert_eq!(extra, vec!["Origin: https://example.com".to_string()]);
 
         assert_eq!(
             parse_custom_option("--deband=yes"),
@@ -270,6 +274,15 @@ mod tests {
             .expect("set mute false");
         let muted = controller.get_property_json("mute").expect("get mute");
         assert_eq!(muted.as_bool(), Some(false));
+
+        // Verify safe network defaults: built-in ytdl hook disabled and experimental curl-enabled off when present.
+        assert_eq!(
+            controller.get_property_json("ytdl").ok().and_then(|v| v.as_bool()),
+            Some(false)
+        );
+        if let Ok(curl_val) = controller.get_property_json("curl-enabled") {
+            assert_eq!(curl_val.as_bool(), Some(false));
+        }
 
         // Typed JSON array round-trip via MpvNodeArena -> MPV_FORMAT_NODE_ARRAY.
         controller
