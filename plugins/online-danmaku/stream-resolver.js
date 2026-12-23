@@ -353,3 +353,183 @@ export async function fetchBilibiliCid(httpFetch, bvid, page = 1, cookieHeader =
   }
   return null;
 }
+
+export function isBilibiliPcdnUrl(rawUrl) {
+  if (typeof rawUrl !== "string" || !rawUrl.trim()) return false;
+  try {
+    const u = new URL(rawUrl);
+    const host = u.hostname.toLowerCase();
+    if (
+      host.endsWith(".edge.mountaintoys.cn") ||
+      host.endsWith(".mcdn.bilivideo.cn") ||
+      host.endsWith(".szbdyd.com") ||
+      host.includes(".pcdn.")
+    ) {
+      return true;
+    }
+    const osParam = (u.searchParams.get("os") || "").toLowerCase();
+    return osParam === "mcdn";
+  } catch {
+    return false;
+  }
+}
+
+function normalizeCodecFamily(codec) {
+  const c = String(codec || "").toLowerCase();
+  if (c.includes("avc") || c.includes("h264")) return "avc";
+  if (c.includes("hev") || c.includes("hvc") || c.includes("h265")) return "hevc";
+  if (c.includes("av01") || c.includes("av1")) return "av1";
+  return "";
+}
+
+function extractM4sFormatId(rawUrl) {
+  if (typeof rawUrl !== "string") return "";
+  const m = rawUrl.match(/-\d+-(\d+)\.m4s/i);
+  return m ? m[1] : "";
+}
+
+function pickNonPcdnDashUrl(entry) {
+  if (!entry || typeof entry !== "object") return null;
+  const candidates = [];
+  if (typeof entry.baseUrl === "string" && entry.baseUrl) candidates.push(entry.baseUrl);
+  if (typeof entry.base_url === "string" && entry.base_url) candidates.push(entry.base_url);
+  if (Array.isArray(entry.backupUrl)) {
+    for (const u of entry.backupUrl) {
+      if (typeof u === "string" && u) candidates.push(u);
+    }
+  }
+  if (Array.isArray(entry.backup_url)) {
+    for (const u of entry.backup_url) {
+      if (typeof u === "string" && u) candidates.push(u);
+    }
+  }
+  for (const u of candidates) {
+    if (!isBilibiliPcdnUrl(u)) return u;
+  }
+  return null;
+}
+
+export function applyBilibiliOfficialCdns(resolved, playurlJson) {
+  if (
+    !resolved ||
+    !Array.isArray(resolved.tiers) ||
+    !playurlJson ||
+    playurlJson.code !== 0 ||
+    !playurlJson.data ||
+    !playurlJson.data.dash
+  ) {
+    return resolved;
+  }
+
+  const dash = playurlJson.data.dash;
+  const videoByFmt = new Map();
+  const videoByHeightCodec = new Map();
+  const videoByHeight = new Map();
+
+  for (const v of Array.isArray(dash.video) ? dash.video : []) {
+    const officialUrl = pickNonPcdnDashUrl(v);
+    if (!officialUrl) continue;
+    const bw = Number(v.bandwidth) || 0;
+    const fmtId = extractM4sFormatId(officialUrl) || extractM4sFormatId(v.baseUrl || "");
+    if (fmtId) {
+      const prev = videoByFmt.get(fmtId);
+      if (!prev || bw > prev.bw) videoByFmt.set(fmtId, { url: officialUrl, bw });
+    }
+    const h = Number(v.height) || 0;
+    const fam = normalizeCodecFamily(v.codecs);
+    if (h > 0 && fam) {
+      const key = `${h}:${fam}`;
+      const prev = videoByHeightCodec.get(key);
+      if (!prev || bw > prev.bw) videoByHeightCodec.set(key, { url: officialUrl, bw });
+    }
+    if (h > 0) {
+      const prev = videoByHeight.get(h);
+      if (!prev || bw > prev.bw) videoByHeight.set(h, { url: officialUrl, bw });
+    }
+  }
+
+  const audioByFmt = new Map();
+  let bestOfficialAudio = null;
+  for (const a of Array.isArray(dash.audio) ? dash.audio : []) {
+    const officialUrl = pickNonPcdnDashUrl(a);
+    if (!officialUrl) continue;
+    const bw = Number(a.bandwidth) || 0;
+    const fmtId =
+      extractM4sFormatId(officialUrl) ||
+      extractM4sFormatId(a.baseUrl || "") ||
+      (a.id ? String(a.id) : "");
+    if (fmtId) {
+      const prev = audioByFmt.get(fmtId);
+      if (!prev || bw > prev.bw) audioByFmt.set(fmtId, { url: officialUrl, bw });
+    }
+    if (!bestOfficialAudio || bw > bestOfficialAudio.bw) {
+      bestOfficialAudio = { url: officialUrl, bw };
+    }
+  }
+
+  const upgradedTiers = resolved.tiers.map((tier) => {
+    let nextVideo = tier.videoUrl;
+    let nextAudio = tier.audioUrl;
+
+    if (isBilibiliPcdnUrl(tier.videoUrl)) {
+      const fmtKey = tier.formatId || extractM4sFormatId(tier.videoUrl);
+      const fam = normalizeCodecFamily(tier.vcodec);
+      const match =
+        (fmtKey && videoByFmt.get(fmtKey)) ||
+        (tier.height && fam && videoByHeightCodec.get(`${tier.height}:${fam}`)) ||
+        (tier.height && videoByHeight.get(tier.height));
+      if (match && match.url) {
+        nextVideo = match.url;
+      }
+    }
+
+    if (tier.audioUrl && isBilibiliPcdnUrl(tier.audioUrl)) {
+      const aFmtKey = extractM4sFormatId(tier.audioUrl);
+      const match = (aFmtKey && audioByFmt.get(aFmtKey)) || bestOfficialAudio;
+      if (match && match.url) {
+        nextAudio = match.url;
+      }
+    }
+
+    if (nextVideo === tier.videoUrl && nextAudio === tier.audioUrl) {
+      return tier;
+    }
+    return { ...tier, videoUrl: nextVideo, audioUrl: nextAudio };
+  });
+
+  return { ...resolved, tiers: upgradedTiers };
+}
+
+export async function preferBilibiliOfficialCdns(httpFetch, resolved, cookieHeader = "") {
+  if (
+    !resolved ||
+    resolved.sourceKind !== "bilibili" ||
+    !resolved.bvid ||
+    !resolved.cid ||
+    !httpFetch ||
+    typeof httpFetch.request !== "function"
+  ) {
+    return resolved;
+  }
+  const hasPcdn =
+    Array.isArray(resolved.tiers) &&
+    resolved.tiers.some((t) => isBilibiliPcdnUrl(t.videoUrl) || isBilibiliPcdnUrl(t.audioUrl));
+  if (!hasPcdn) {
+    return resolved;
+  }
+
+  const headers = {
+    Referer: resolved.webpageUrl || "https://www.bilibili.com/",
+    "User-Agent": DEFAULT_USER_AGENT,
+  };
+  if (cookieHeader) headers.Cookie = cookieHeader;
+
+  const url =
+    `https://api.bilibili.com/x/player/playurl?bvid=${encodeURIComponent(resolved.bvid)}` +
+    `&cid=${encodeURIComponent(resolved.cid)}&qn=120&fnval=4048&fourk=1`;
+  const resp = await httpFetch.request({ url, method: "GET", headers });
+  const text = resp && (resp.body_text || resp.bodyText || "");
+  if (!text) return resolved;
+  const json = JSON.parse(text);
+  return applyBilibiliOfficialCdns(resolved, json);
+}

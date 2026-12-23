@@ -29,9 +29,11 @@ import {
   rsGeneratorPoly,
 } from "./qr-encoder.js";
 import {
+  applyBilibiliOfficialCdns,
   buildYtDlpArgs,
   detectSourceKind,
   extractBilibiliMeta,
+  isBilibiliPcdnUrl,
   normalizeInputUrl,
   parseYtDlpJson,
   redactArgsForLog,
@@ -269,6 +271,82 @@ test("stream-resolver selects quality tiers, pairs best audio, extracts BV/CID, 
   const meta = extractBilibiliMeta("https://www.bilibili.com/video/BV1xx411c7mD?p=2");
   assert.equal(meta.bvid, "BV1xx411c7mD");
   assert.equal(meta.page, 2);
+});
+
+test("stream-resolver detects Bilibili PCDN/MCDN URLs and upgrades to official backupUrl CDNs", () => {
+  const mcdnVideo =
+    "https://b-baaac34.edge.mountaintoys.cn:4483/upgcxcode/75/76/44677597675/44677597675-1-30080.m4s?os=mcdn";
+  const mcdnAudio =
+    "https://b-baaac34.edge.mountaintoys.cn:4483/upgcxcode/75/76/44677597675/44677597675-1-30280.m4s?os=mcdn";
+  const officialVideo =
+    "https://upos-sz-mirrorcoso1.bilivideo.com/upgcxcode/75/76/44677597675/44677597675-1-30080.m4s?os=upos";
+  const officialAudio =
+    "https://upos-sz-mirrorhwo1.bilivideo.com/upgcxcode/75/76/44677597675/44677597675-1-30280.m4s?os=upos";
+
+  assert.equal(isBilibiliPcdnUrl(mcdnVideo), true);
+  assert.equal(isBilibiliPcdnUrl("https://xy123.mcdn.bilivideo.cn:4483/test.m4s"), true);
+  assert.equal(isBilibiliPcdnUrl(officialVideo), false);
+  assert.equal(isBilibiliPcdnUrl("https://cn-gddg-ct-01-12.bilivideo.com/a.m4s?os=bcache"), false);
+
+  const resolved = {
+    sourceKind: "bilibili",
+    bvid: "BV1oSUyz4EJN",
+    cid: "44677597675",
+    tiers: [
+      {
+        id: "1080P",
+        formatId: "30080",
+        height: 1080,
+        vcodec: "avc1.640032",
+        videoUrl: mcdnVideo,
+        audioUrl: mcdnAudio,
+      },
+      {
+        id: "720P",
+        formatId: "30064",
+        height: 720,
+        vcodec: "avc1.64001F",
+        videoUrl: "https://cn-gddg-ct-01-12.bilivideo.com/720.m4s?os=bcache",
+        audioUrl: mcdnAudio,
+      },
+    ],
+  };
+
+  const playurlJson = {
+    code: 0,
+    data: {
+      dash: {
+        video: [
+          {
+            id: 80,
+            height: 1080,
+            bandwidth: 1200000,
+            codecs: "avc1.640032",
+            baseUrl: mcdnVideo,
+            backupUrl: [officialVideo],
+          },
+        ],
+        audio: [
+          {
+            id: 30280,
+            bandwidth: 128000,
+            codecs: "mp4a.40.2",
+            baseUrl: mcdnAudio,
+            backupUrl: [officialAudio],
+          },
+        ],
+      },
+    },
+  };
+
+  const upgraded = applyBilibiliOfficialCdns(resolved, playurlJson);
+  assert.equal(upgraded.tiers[0].videoUrl, officialVideo);
+  assert.equal(upgraded.tiers[0].audioUrl, officialAudio);
+  assert.equal(
+    upgraded.tiers[1].videoUrl,
+    "https://cn-gddg-ct-01-12.bilivideo.com/720.m4s?os=bcache",
+  );
+  assert.equal(upgraded.tiers[1].audioUrl, officialAudio);
 });
 
 test("QR encoder produces valid ISO/IEC 18004 matrices for short and real Bilibili passport URLs", () => {

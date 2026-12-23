@@ -21,6 +21,7 @@ import {
   buildYtDlpArgs,
   fetchBilibiliCid,
   parseYtDlpJson,
+  preferBilibiliOfficialCdns,
   selectQualityTier,
   validateStreamUrl,
 } from "./stream-resolver.js";
@@ -162,14 +163,25 @@ const PLUGIN_CSS = `
   color: var(--color-dark-on-accent, #0b1220);
   font-weight: 600;
 }
+.od-btn-primary:hover:not(:disabled) {
+  background: var(--color-dark-accent-hover, #a8c7fa);
+  color: var(--color-dark-on-accent, #0b1220);
+}
 .od-root[data-surface="settings"][data-theme="light"] .od-btn {
   background: var(--color-light-surface-subtle, #edf1f7);
   border-color: var(--color-light-border, #dce3ee);
   color: var(--color-light-text-primary, #0f172a);
 }
+.od-root[data-surface="settings"][data-theme="light"] .od-btn:hover:not(:disabled) {
+  background: var(--color-light-surface-hover, #e4eaf3);
+}
 .od-root[data-surface="settings"][data-theme="light"] .od-btn-primary {
   background: var(--color-light-accent, #2563eb);
   border-color: transparent;
+  color: var(--color-light-on-accent, #ffffff);
+}
+.od-root[data-surface="settings"][data-theme="light"] .od-btn-primary:hover:not(:disabled) {
+  background: var(--color-light-accent-hover, #1d4ed8);
   color: var(--color-light-on-accent, #ffffff);
 }
 .od-tiers {
@@ -555,7 +567,7 @@ export function activate(ctx) {
         );
       }
 
-      const resolved = parseYtDlpJson(res.stdout, check.url);
+      let resolved = parseYtDlpJson(res.stdout, check.url);
       if (resolved.sourceKind === "bilibili" && !resolved.cid && resolved.bvid && ctx.httpFetch) {
         try {
           resolved.cid = await fetchBilibiliCid(
@@ -566,6 +578,13 @@ export function activate(ctx) {
           );
         } catch {
           // Non-fatal: user can still play video without auto danmaku.
+        }
+      }
+      if (resolved.sourceKind === "bilibili" && resolved.bvid && resolved.cid && ctx.httpFetch) {
+        try {
+          resolved = await preferBilibiliOfficialCdns(ctx.httpFetch, resolved, cookieHeader);
+        } catch {
+          // Non-fatal: fall back to yt-dlp returned stream URLs.
         }
       }
 

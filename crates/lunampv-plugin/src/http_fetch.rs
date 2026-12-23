@@ -1,7 +1,9 @@
 use std::collections::HashMap;
+use std::io::Read;
 use std::time::Duration;
 
 use base64::Engine;
+use flate2::read::{DeflateDecoder, ZlibDecoder};
 use futures_util::StreamExt;
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
@@ -57,12 +59,17 @@ impl Default for HttpFetcher {
 
 impl HttpFetcher {
     pub fn new() -> Self {
+        // Disable reqwest's strict RFC 1950 deflate auto-decoder because servers such as
+        // comment.bilibili.com send raw RFC 1951 deflate streams with `Content-Encoding: deflate`.
+        // We decode deflate manually below with zlib -> raw-deflate fallback and size bounds.
         let client = reqwest::Client::builder()
             .user_agent("LunaMPV/0.1.0")
+            .no_deflate()
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
         let direct_client = reqwest::Client::builder()
             .user_agent("LunaMPV/0.1.0")
+            .no_deflate()
             .no_proxy()
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
@@ -176,6 +183,18 @@ impl HttpFetcher {
             body_bytes.extend_from_slice(&chunk);
         }
 
+        let content_encoding = headers
+            .get("content-encoding")
+            .map(|s| s.to_ascii_lowercase())
+            .unwrap_or_default();
+        if content_encoding
+            .split(',')
+            .any(|part| part.trim() == "deflate")
+            && !body_bytes.is_empty()
+        {
+            body_bytes = decode_deflate_bounded(&body_bytes, self.max_response_bytes)?;
+        }
+
         let body_text = String::from_utf8_lossy(&body_bytes).into_owned();
         let body_base64 = base64::engine::general_purpose::STANDARD.encode(&body_bytes);
 
@@ -187,6 +206,29 @@ impl HttpFetcher {
             body_base64,
         })
     }
+}
+
+fn read_decoder_bounded<R: Read>(mut decoder: R, max_bytes: usize) -> std::io::Result<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut limited = (&mut decoder).take((max_bytes as u64).saturating_add(1));
+    limited.read_to_end(&mut out)?;
+    if out.len() > max_bytes {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("decoded response exceeds limit of {max_bytes} bytes"),
+        ));
+    }
+    Ok(out)
+}
+
+/// Decodes an HTTP `Content-Encoding: deflate` payload, trying RFC 1950 zlib framing first
+/// and falling back to raw RFC 1951 deflate (used by Bilibili danmaku XML endpoints).
+fn decode_deflate_bounded(raw: &[u8], max_bytes: usize) -> PluginResult<Vec<u8>> {
+    if let Ok(decoded) = read_decoder_bounded(ZlibDecoder::new(raw), max_bytes) {
+        return Ok(decoded);
+    }
+    read_decoder_bounded(DeflateDecoder::new(raw), max_bytes)
+        .map_err(|e| PluginError::Http(format!("failed decoding deflate response body: {e}")))
 }
 
 #[cfg(test)]
@@ -266,5 +308,65 @@ mod tests {
             timeout_ms: Some(5_000),
         };
         assert!(fetcher.fetch(&big_req).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn decodes_both_raw_and_zlib_deflate_responses() {
+        use flate2::Compression;
+        use flate2::write::{DeflateEncoder, ZlibEncoder};
+        use std::io::Write;
+
+        let xml_payload = b"<i><d p=\"1.5,1,25,16777215,0,0,0,0\">hello danmaku</d></i>";
+
+        let mut raw_enc = DeflateEncoder::new(Vec::new(), Compression::default());
+        raw_enc.write_all(xml_payload).expect("write raw");
+        let raw_bytes = raw_enc.finish().expect("finish raw");
+
+        let mut zlib_enc = ZlibEncoder::new(Vec::new(), Compression::default());
+        zlib_enc.write_all(xml_payload).expect("write zlib");
+        let zlib_bytes = zlib_enc.finish().expect("finish zlib");
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                let raw_bytes = raw_bytes.clone();
+                let zlib_bytes = zlib_bytes.clone();
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 1024];
+                    let n = sock.read(&mut buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let body = if req.starts_with("GET /raw ") {
+                        raw_bytes
+                    } else {
+                        zlib_bytes
+                    };
+                    let header = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/xml\r\nContent-Encoding: deflate\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = sock.write_all(header.as_bytes()).await;
+                    let _ = sock.write_all(&body).await;
+                });
+            }
+        });
+
+        let fetcher = HttpFetcher::new();
+        for path in ["/raw", "/zlib"] {
+            let req = HttpFetchRequest {
+                url: format!("http://127.0.0.1:{port}{path}"),
+                method: "GET".into(),
+                headers: HashMap::new(),
+                body: None,
+                timeout_ms: Some(5_000),
+            };
+            let resp = fetcher.fetch(&req).await.expect("fetch deflate");
+            assert_eq!(resp.status, 200);
+            assert!(resp.body_text.contains("hello danmaku"), "{path}");
+        }
     }
 }

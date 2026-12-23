@@ -9,6 +9,7 @@ description = "Declarative JS/TS plugin host, manifest loader, permission broker
 [dependencies]
 base64 = "0.22"
 dirs = { workspace = true }
+flate2 = "1"
 futures-util = "0.3"
 getrandom = "0.2"
 hex = { workspace = true }

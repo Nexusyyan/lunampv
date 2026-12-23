@@ -1,3 +1,5 @@
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -12,6 +14,82 @@ pub const ALLOWED_PROGRAMS: &[&str] = &["yt-dlp", "ffmpeg", "ffprobe", "vspipe"]
 pub const DEFAULT_TIMEOUT_MS: u64 = 30_000;
 pub const MAX_TIMEOUT_MS: u64 = 120_000;
 pub const MAX_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
+
+/// Standard extra binary directories that GUI-launched desktop apps often lack in `PATH`
+/// (e.g. macOS launchd omits `/opt/homebrew/bin` and `~/.local/bin`).
+fn extra_binary_dirs() -> Vec<PathBuf> {
+    let mut dirs_out = Vec::new();
+    #[cfg(unix)]
+    {
+        for static_dir in [
+            "/opt/homebrew/bin",
+            "/opt/homebrew/sbin",
+            "/usr/local/bin",
+            "/opt/local/bin",
+            "/usr/bin",
+            "/bin",
+        ] {
+            dirs_out.push(PathBuf::from(static_dir));
+        }
+        if let Some(home) = dirs::home_dir() {
+            dirs_out.push(home.join(".local/bin"));
+            dirs_out.push(home.join(".cargo/bin"));
+        }
+    }
+    #[cfg(windows)]
+    {
+        if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+            dirs_out.push(PathBuf::from(&local_app_data).join("Microsoft\\WinGet\\Links"));
+        }
+        if let Some(home) = dirs::home_dir() {
+            dirs_out.push(home.join("scoop\\shims"));
+            dirs_out.push(home.join(".cargo\\bin"));
+        }
+        dirs_out.push(PathBuf::from("C:\\ProgramData\\chocolatey\\bin"));
+    }
+    dirs_out
+}
+
+/// Builds a deduplicated `PATH` value combining existing process `PATH` with standard user/package
+/// manager bin directories so allowlisted tools (and helper binaries like `ffmpeg`/`node` invoked
+/// by `yt-dlp`) are discovered reliably even when launched from Finder/Spotlight.
+pub fn build_augmented_path() -> OsString {
+    let mut combined: Vec<PathBuf> = Vec::new();
+    if let Some(existing) = std::env::var_os("PATH") {
+        for p in std::env::split_paths(&existing) {
+            if !p.as_os_str().is_empty() && !combined.contains(&p) {
+                combined.push(p);
+            }
+        }
+    }
+    for extra in extra_binary_dirs() {
+        if !combined.contains(&extra) {
+            combined.push(extra);
+        }
+    }
+    std::env::join_paths(combined).unwrap_or_else(|_| std::env::var_os("PATH").unwrap_or_default())
+}
+
+/// Resolves an already-validated allowlisted program name against `PATH` and standard tool dirs.
+pub fn resolve_allowed_program(program: &str) -> PathBuf {
+    let augmented = build_augmented_path();
+    for dir in std::env::split_paths(&augmented) {
+        #[cfg(windows)]
+        {
+            for ext in ["exe", "cmd", "bat"] {
+                let cand = dir.join(format!("{program}.{ext}"));
+                if cand.is_file() {
+                    return cand;
+                }
+            }
+        }
+        let cand = dir.join(program);
+        if cand.is_file() {
+            return cand;
+        }
+    }
+    Path::new(program).to_path_buf()
+}
 
 /// Output captured from an allowlisted subprocess invocation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -101,8 +179,11 @@ impl SubprocessRunner {
             .unwrap_or(DEFAULT_TIMEOUT_MS)
             .clamp(500, MAX_TIMEOUT_MS);
 
-        let mut cmd = Command::new(program);
+        let resolved_program = resolve_allowed_program(program);
+        let augmented_path = build_augmented_path();
+        let mut cmd = Command::new(&resolved_program);
         cmd.args(args)
+            .env("PATH", &augmented_path)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -260,5 +341,22 @@ mod tests {
             .await
             .expect_err("must time out");
         assert!(err.to_string().contains("timed out"));
+    }
+
+    #[test]
+    fn augmented_path_includes_standard_tool_dirs_and_resolves_system_binary() {
+        let path_val = build_augmented_path();
+        let dirs: Vec<PathBuf> = std::env::split_paths(&path_val).collect();
+        #[cfg(unix)]
+        {
+            assert!(dirs.contains(&PathBuf::from("/opt/homebrew/bin")));
+            assert!(dirs.contains(&PathBuf::from("/usr/local/bin")));
+            let resolved = resolve_allowed_program("sh");
+            assert!(resolved.is_absolute() && resolved.is_file());
+        }
+        #[cfg(windows)]
+        {
+            assert!(!dirs.is_empty());
+        }
     }
 }
