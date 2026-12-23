@@ -42,6 +42,56 @@ function formatVfSummary(raw: string): string {
   return raw.trim();
 }
 
+export function formatShortVideoCodec(codec?: string, fallbackFormat?: string): string {
+  const raw = (codec || fallbackFormat || "").trim();
+  if (!raw) return "";
+  if (/\b(h\.?264|avc1?)\b/i.test(raw)) return "H.264";
+  if (/\b(h\.?265|hevc|hvc1|hev1)\b/i.test(raw)) return "HEVC";
+  if (/\bav1\b/i.test(raw)) return "AV1";
+  if (/\bvp9\b/i.test(raw)) return "VP9";
+  if (/\bvp8\b/i.test(raw)) return "VP8";
+  if (/\bprores\b/i.test(raw)) return "ProRes";
+  if (/\bmpeg-?4\b/i.test(raw)) return "MPEG-4";
+  if (/\bmpeg-?2\b/i.test(raw)) return "MPEG-2";
+  const cleaned = raw.replace(/\s*\([^)]*\)/g, "").split(/\s*\/\s*/)[0]?.trim() || raw;
+  return cleaned;
+}
+
+export function formatShortAudioCodec(codec?: string): string {
+  const raw = (codec || "").trim();
+  if (!raw) return "";
+  if (/\be-?ac-?3\b|enhanced.*ac-?3/i.test(raw)) return "E-AC-3";
+  if (/\bac-?3\b/i.test(raw)) return "AC-3";
+  if (/\btruehd\b/i.test(raw)) return "TrueHD";
+  if (/\bdts\b|\bdca\b/i.test(raw)) return "DTS";
+  if (/\baac\b/i.test(raw)) return "AAC";
+  if (/\bopus\b/i.test(raw)) return "Opus";
+  if (/\bflac\b/i.test(raw)) return "FLAC";
+  if (/\balac\b/i.test(raw)) return "ALAC";
+  if (/\bmp3\b|mpeg audio layer 3/i.test(raw)) return "MP3";
+  if (/\bvorbis\b/i.test(raw)) return "Vorbis";
+  if (/\bpcm\b/i.test(raw)) return "PCM";
+  const cleaned = raw.replace(/\s*\([^)]*\)/g, "").split(/\s*\/\s*/)[0]?.trim() || raw;
+  return cleaned;
+}
+
+export function formatShortContainer(format?: string): string {
+  const raw = (format || "").trim();
+  if (!raw) return "";
+  if (/\bmp4\b/i.test(raw) && /\bmov\b/i.test(raw)) return "MP4/MOV";
+  if (/\bmatroska\b/i.test(raw) && /\bwebm\b/i.test(raw)) return "MKV/WebM";
+  if (/\bmatroska\b/i.test(raw)) return "MKV";
+  if (/\bwebm\b/i.test(raw)) return "WebM";
+  if (/\bmpegts\b/i.test(raw)) return "MPEG-TS";
+  if (/\bhls\b/i.test(raw)) return "HLS";
+  if (/\bdash\b/i.test(raw)) return "DASH";
+  if (/\bflv\b/i.test(raw)) return "FLV";
+  if (/\bavi\b/i.test(raw)) return "AVI";
+  if (/\bogg\b/i.test(raw)) return "OGG";
+  const first = raw.split(",")[0]?.trim() || raw;
+  return first.toUpperCase();
+}
+
 export function MediaInfoOverlay({
   open,
   telemetry,
@@ -102,13 +152,35 @@ export function MediaInfoOverlay({
     colorParts.push(`HDR ${stats.sig_peak.toFixed(1)}x`);
   }
 
+  const shortVideoCodec = formatShortVideoCodec(stats?.video_codec, stats?.video_format);
+  const videoCodecDisplay =
+    [shortVideoCodec, stats?.video_pixel_format].filter(Boolean).join(" / ") || "--";
+  const videoCodecRawTitle =
+    [stats?.video_codec || stats?.video_format, stats?.video_pixel_format]
+      .filter(Boolean)
+      .join(" / ") || "--";
+
   const audioParts: string[] = [];
-  if (stats?.audio_codec) audioParts.push(stats.audio_codec);
-  if (stats && stats.audio_channels > 0) audioParts.push(`${stats.audio_channels}ch`);
-  if (stats && stats.audio_sample_rate > 0) {
-    audioParts.push(`${(stats.audio_sample_rate / 1000).toFixed(1)} kHz`);
+  const audioRawParts: string[] = [];
+  const shortAudioCodec = formatShortAudioCodec(stats?.audio_codec);
+  if (shortAudioCodec) audioParts.push(shortAudioCodec);
+  if (stats?.audio_codec) audioRawParts.push(stats.audio_codec);
+  if (stats && stats.audio_channels > 0) {
+    audioParts.push(`${stats.audio_channels}ch`);
+    audioRawParts.push(`${stats.audio_channels}ch`);
   }
-  if (stats && stats.audio_bitrate > 0) audioParts.push(formatBitrate(stats.audio_bitrate));
+  if (stats && stats.audio_sample_rate > 0) {
+    const khz = `${(stats.audio_sample_rate / 1000).toFixed(1)} kHz`;
+    audioParts.push(khz);
+    audioRawParts.push(khz);
+  }
+  if (stats && stats.audio_bitrate > 0) {
+    const br = formatBitrate(stats.audio_bitrate);
+    audioParts.push(br);
+    audioRawParts.push(br);
+  }
+
+  const shortContainer = formatShortContainer(stats?.file_format);
 
   const sourceDisplay =
     canonicalSourceUrl || telemetry.path || telemetry.filename || t("common.none");
@@ -165,11 +237,8 @@ export function MediaInfoOverlay({
         <div className="text-[11px] font-semibold text-[#94a3b8]">{t("stats.section.video")}</div>
         <StatRow
           label={t("stats.codec")}
-          value={
-            [stats?.video_codec || stats?.video_format, stats?.video_pixel_format]
-              .filter(Boolean)
-              .join(" / ") || "--"
-          }
+          value={videoCodecDisplay}
+          title={videoCodecRawTitle}
         />
         <StatRow label={t("stats.resolution")} value={resText} />
         <StatRow label={t("stats.fps")} value={fpsText} />
@@ -194,7 +263,11 @@ export function MediaInfoOverlay({
       {/* Audio */}
       <div className="flex flex-col gap-1.5 pt-2 border-t border-white/10">
         <div className="text-[11px] font-semibold text-[#94a3b8]">{t("stats.section.audio")}</div>
-        <StatRow label={t("stats.audioStream")} value={audioParts.join(" / ") || "--"} />
+        <StatRow
+          label={t("stats.audioStream")}
+          value={audioParts.join(" / ") || "--"}
+          title={audioRawParts.join(" / ") || "--"}
+        />
       </div>
 
       {/* Sync, Cache & Pipeline */}
@@ -215,7 +288,8 @@ export function MediaInfoOverlay({
         />
         <StatRow
           label={stats && stats.cache_duration > 0 ? t("stats.cache") : t("stats.fileSize")}
-          value={
+          value={[shortContainer, cacheText].filter((v) => v && v !== "--").join(" / ") || "--"}
+          title={
             [stats?.file_format, cacheText].filter((v) => v && v !== "--").join(" / ") || "--"
           }
         />
@@ -232,17 +306,19 @@ export function MediaInfoOverlay({
 function StatRow({
   label,
   value,
+  title,
   tone,
 }: {
   label: string;
   value: string;
+  title?: string;
   tone?: "ok" | "warn";
 }) {
   return (
     <div className="flex items-baseline justify-between gap-3 text-[11.5px] min-w-0">
       <span className="text-[#94a3b8] shrink-0">{label}</span>
       <span
-        title={value}
+        title={title ?? value}
         className={
           tone === "warn"
             ? "luna-telemetry text-[11.5px] text-[var(--color-dark-warning)] text-right truncate"

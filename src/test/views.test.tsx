@@ -1,6 +1,12 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
+import {
+  MediaInfoOverlay,
+  formatShortAudioCodec,
+  formatShortContainer,
+  formatShortVideoCodec,
+} from "../components/MediaInfoOverlay";
 import { I18nProvider } from "../lib/i18n";
 import { DEFAULT_SETTINGS, EMPTY_TELEMETRY, ipc, resetPreviewStoreForTest } from "../lib/ipc";
 import { ThemeProvider } from "../lib/theme";
@@ -716,5 +722,91 @@ describe("core UI views", () => {
     expect(onUpdateSettings).toHaveBeenCalledWith({
       custom_keymaps: { toggleStats: "F2" },
     });
+  });
+
+  it("renders concise video/audio codec and container labels in MediaInfoOverlay without truncation", async () => {
+    expect(formatShortVideoCodec("H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10")).toBe("H.264");
+    expect(formatShortVideoCodec("H.265 / HEVC (High Efficiency Video Coding)")).toBe("HEVC");
+    expect(formatShortVideoCodec("Alliance for Open Media AV1")).toBe("AV1");
+    expect(formatShortAudioCodec("AAC (Advanced Audio Coding)")).toBe("AAC");
+    expect(formatShortAudioCodec("ATSC A/52B (AC-3, E-AC-3)")).toBe("E-AC-3");
+    expect(formatShortContainer("mov,mp4,m4a,3gp,3g2,mj2")).toBe("MP4/MOV");
+    expect(formatShortContainer("matroska,webm")).toBe("MKV/WebM");
+
+    const statsSpy = vi.spyOn(ipc, "mpvGetMediaStats").mockResolvedValue({
+      file_format: "mov,mp4,m4a,3gp,3g2,mj2",
+      file_size: 64_000_000,
+      video_codec: "H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10",
+      video_format: "h264",
+      video_pixel_format: "nv12",
+      video_width: 3840,
+      video_height: 2160,
+      osd_width: 2560,
+      osd_height: 1440,
+      container_fps: 30,
+      estimated_vf_fps: 59.94,
+      display_fps: 60,
+      video_bitrate: 3_450_000,
+      colormatrix: "bt.709",
+      primaries: "bt.709",
+      gamma: "bt.1886",
+      sig_peak: 1,
+      audio_codec: "AAC (Advanced Audio Coding)",
+      audio_channels: 2,
+      audio_sample_rate: 44100,
+      audio_format: "floatp",
+      audio_bitrate: 145_000,
+      current_vo: "gpu-next",
+      gpu_api: "vulkan",
+      gpu_context: "macvk",
+      hwdec_current: "videotoolbox-copy",
+      video_sync: "audio",
+      avsync: 0,
+      vo_drop: 0,
+      dec_drop: 0,
+      vo_delayed: 0,
+      mistimed_frames: 0,
+      cache_duration: 57.5,
+      cache_fw_bytes: 0,
+      cache_buffering_state: 100,
+      paused_for_cache: false,
+      glsl_shaders: "",
+      vf: "vapoursynth=file=mvtools_60.vpy:buffered-frames=4:concurrent-frames=8",
+    });
+
+    render(
+      wrap(
+        <MediaInfoOverlay
+          open={true}
+          telemetry={{
+            ...EMPTY_TELEMETRY,
+            media_title: "Sample 4K",
+            path: "https://example.com/4k",
+          }}
+          canonicalSourceUrl="https://example.com/4k"
+          shortcutLabel="Shift+I"
+          onClose={vi.fn()}
+        />
+      )
+    );
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+
+    const codecValue = screen.getByText("H.264 / nv12");
+    expect(codecValue).toHaveAttribute(
+      "title",
+      "H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10 / nv12"
+    );
+    const audioValue = screen.getByText("AAC / 2ch / 44.1 kHz / 145 kbps");
+    expect(audioValue).toHaveAttribute(
+      "title",
+      "AAC (Advanced Audio Coding) / 2ch / 44.1 kHz / 145 kbps"
+    );
+    const cacheValue = screen.getByText("MP4/MOV / 57.5s");
+    expect(cacheValue).toHaveAttribute("title", "mov,mp4,m4a,3gp,3g2,mj2 / 57.5s");
+
+    statsSpy.mockRestore();
   });
 });
