@@ -618,4 +618,54 @@ describe("core UI views", () => {
     const dialog = document.querySelector("dialog.luna-dialog");
     expect(dialog).toHaveAttribute("data-theme", "light");
   });
+
+  it("opens home plugin cards in a focused theme-matched modal without jumping to black cinema stage, and toggles cinema toolbar drawers on second click", async () => {
+    const pickSpy = vi.spyOn(ipc, "appPickMediaFile").mockResolvedValue("/demo/toggle_test.mp4");
+    const settingsSpy = vi.spyOn(ipc, "settingsGet").mockResolvedValue({
+      ...DEFAULT_SETTINGS,
+      theme: "light",
+      locale: "en",
+    });
+
+    render(<App />);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    });
+
+    // 1. Clicking Watch Together on Launch Home opens centered Light modal instead of black Cinema stage.
+    const pluginsCard = screen.getByTestId("home-plugins-card");
+    const wtBtn = pluginsCard.querySelector("button");
+    expect(wtBtn).not.toBeNull();
+    fireEvent.click(wtBtn!);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+
+    const pluginModal = screen.getByTestId("home-plugin-modal");
+    expect(pluginModal).toHaveAttribute("open");
+    expect(pluginModal).toHaveAttribute("data-theme", "light");
+    expect(screen.queryByTestId("cinema-hud")).not.toBeInTheDocument();
+
+    // Closing modal returns focus cleanly to Launch Home.
+    fireEvent.click(pluginModal.querySelector('button[aria-label="Close"]')!);
+    expect(pluginModal).not.toHaveAttribute("open");
+
+    // 2. Enter Cinema stage via Open file, then verify Quality Lab toolbar button toggles drawer OPEN and CLOSED.
+    fireEvent.click(screen.getByText("Open file"));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    });
+    expect(screen.getByTestId("cinema-hud")).toBeInTheDocument();
+
+    const qualityLabToolbarBtn = screen.getByRole("button", { name: "Quality Lab" });
+    fireEvent.click(qualityLabToolbarBtn);
+    expect(screen.getByTestId("inspector-drawer")).toBeInTheDocument();
+
+    // Second click on the same toolbar button closes the drawer cleanly!
+    fireEvent.click(qualityLabToolbarBtn);
+    expect(screen.queryByTestId("inspector-drawer")).not.toBeInTheDocument();
+
+    pickSpy.mockRestore();
+    settingsSpy.mockRestore();
+  });
 });

@@ -22,6 +22,7 @@ import type {
 import type { RegisteredPluginSlot, ToastTone } from "./types/plugin";
 import { LaunchHome } from "./views/LaunchHome";
 import { PlaybackStage } from "./views/PlaybackStage";
+import { PluginLaunchModal } from "./views/PluginLaunchModal";
 import { SettingsModal, type SettingsTabId } from "./views/SettingsModal";
 import { TrayPopover } from "./views/TrayPopover";
 
@@ -183,10 +184,23 @@ function MainAppWorkspace({
 
   const [settingsOpen, setSettingsOpen] = useState(initialSettingsOpen);
   const [settingsTab, setSettingsTab] = useState<SettingsTabId>(initialSettingsTab);
+  const [homePluginSlotId, setHomePluginSlotId] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(Boolean(initialDrawerTab));
   const [activeDrawerTab, setActiveDrawerTab] = useState<string>(initialDrawerTab || "tracks");
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [, setPluginRevision] = useState(0);
+
+  const stageRef = useRef(stage);
+  stageRef.current = stage;
+  const drawerOpenRef = useRef(drawerOpen);
+  drawerOpenRef.current = drawerOpen;
+  const activeDrawerTabRef = useRef(activeDrawerTab);
+  activeDrawerTabRef.current = activeDrawerTab;
+  const canonicalMediaSourceRef = useRef<{
+    streamPath: string;
+    sourceUrl: string;
+    title?: string;
+  } | null>(null);
 
   const toastCounterRef = useRef(0);
   const toastTimersRef = useRef<Map<number, number>>(new Map());
@@ -245,13 +259,13 @@ function MainAppWorkspace({
     };
   }, []);
 
-  // Ensure macOS traffic lights are always visible on Launch Home or whenever Settings modal is open
+  // Ensure macOS traffic lights are always visible on Launch Home or whenever any modal is open
   useEffect(() => {
     if (platform.os !== "macos") return;
-    if (stage === "home" || settingsOpen) {
+    if (stage === "home" || settingsOpen || homePluginSlotId !== null) {
       void ipc.windowSetTrafficLightsHidden(false);
     }
-  }, [platform.os, stage, settingsOpen]);
+  }, [platform.os, stage, settingsOpen, homePluginSlotId]);
 
   const showToast = useCallback((message: string, tone: ToastTone = "info", group?: string) => {
     toastCounterRef.current += 1;
@@ -289,17 +303,82 @@ function MainAppWorkspace({
     };
   }, []);
 
+  const handlePluginOpenDrawerTab = useCallback((slotId: string) => {
+    // On Launch Home (no media playing yet), focus the plugin inside a centered theme-matched modal
+    // instead of switching into an empty black cinema stage.
+    if (stageRef.current === "home") {
+      setHomePluginSlotId((prev) => (prev === slotId ? null : slotId));
+      return;
+    }
+    // In Cinema Playback Stage, toggle the drawer closed when clicking the already-active tab shortcut.
+    if (drawerOpenRef.current && activeDrawerTabRef.current === slotId) {
+      setDrawerOpen(false);
+    } else {
+      setActiveDrawerTab(slotId);
+      setDrawerOpen(true);
+    }
+  }, []);
+
+  const handlePluginCloseDrawer = useCallback(() => {
+    setDrawerOpen(false);
+    setHomePluginSlotId(null);
+  }, []);
+
+  const handlePluginMediaOpened = useCallback(
+    (meta?: { streamPath?: string; sourceUrl?: string; title?: string }) => {
+      if (meta?.sourceUrl && meta.streamPath) {
+        canonicalMediaSourceRef.current = {
+          streamPath: meta.streamPath,
+          sourceUrl: meta.sourceUrl,
+          title: meta.title,
+        };
+      } else {
+        canonicalMediaSourceRef.current = null;
+      }
+      setHomePluginSlotId(null);
+      setStage("cinema");
+    },
+    [setStage]
+  );
+
+  const openMediaUrlRef = useRef<
+    (url: string, startTime?: number, title?: string) => Promise<void>
+  >(async () => {});
+
+  const getCanonicalSourceUrl = useCallback((): string | null => {
+    const tel = telemetryRef.current;
+    const canonical = canonicalMediaSourceRef.current;
+    if (canonical?.sourceUrl && tel.path) {
+      if (
+        canonical.streamPath === tel.path ||
+        tel.path.startsWith("http://") ||
+        tel.path.startsWith("https://")
+      ) {
+        return canonical.sourceUrl;
+      }
+    }
+    if (tel.path && (tel.path.startsWith("http://") || tel.path.startsWith("https://"))) {
+      return tel.path;
+    }
+    return null;
+  }, []);
+
+  const handlePluginOpenMedia = useCallback(
+    async (url: string, options?: { startTime?: number; title?: string }) => {
+      await openMediaUrlRef.current(url, options?.startTime, options?.title);
+    },
+    []
+  );
+
   const runtimeRef = useRef<PluginRuntime | null>(null);
   if (!runtimeRef.current) {
     runtimeRef.current = new PluginRuntime({
       onShowToast: showToast,
-      onOpenDrawerTab: (slotId) => {
-        setStage("cinema");
-        setActiveDrawerTab(slotId);
-        setDrawerOpen(true);
-      },
-      onCloseDrawer: () => setDrawerOpen(false),
-      onMediaOpened: () => setStage("cinema"),
+      onOpenDrawerTab: handlePluginOpenDrawerTab,
+      onCloseDrawer: handlePluginCloseDrawer,
+      onMediaOpened: handlePluginMediaOpened,
+      onOpenMedia: handlePluginOpenMedia,
+      getCanonicalSourceUrl,
     });
   }
   const runtime = runtimeRef.current;
@@ -307,15 +386,21 @@ function MainAppWorkspace({
   useEffect(() => {
     runtime.updateCallbacks({
       onShowToast: showToast,
-      onOpenDrawerTab: (slotId) => {
-        setStage("cinema");
-        setActiveDrawerTab(slotId);
-        setDrawerOpen(true);
-      },
-      onCloseDrawer: () => setDrawerOpen(false),
-      onMediaOpened: () => setStage("cinema"),
+      onOpenDrawerTab: handlePluginOpenDrawerTab,
+      onCloseDrawer: handlePluginCloseDrawer,
+      onMediaOpened: handlePluginMediaOpened,
+      onOpenMedia: handlePluginOpenMedia,
+      getCanonicalSourceUrl,
     });
-  }, [runtime, showToast, setStage]);
+  }, [
+    runtime,
+    showToast,
+    handlePluginOpenDrawerTab,
+    handlePluginCloseDrawer,
+    handlePluginMediaOpened,
+    handlePluginOpenMedia,
+    getCanonicalSourceUrl,
+  ]);
 
   useEffect(() => {
     return runtime.subscribe(() => {
@@ -372,13 +457,20 @@ function MainAppWorkspace({
   const saveCurrentProgress = useCallback(async () => {
     const tel = telemetryRef.current;
     if (!settings.watch_later_enabled || !tel.path || tel.duration <= 0) return;
+    const canonical = canonicalMediaSourceRef.current;
+    const historyPath =
+      canonical &&
+      (canonical.streamPath === tel.path ||
+        tel.path.startsWith("http://") ||
+        tel.path.startsWith("https://"))
+        ? canonical.sourceUrl
+        : tel.path;
+    const historyTitle =
+      tel.media_title ||
+      canonical?.title ||
+      basenameFromPath(tel.filename || historyPath);
     try {
-      await ipc.historySaveProgress(
-        tel.path,
-        tel.media_title || basenameFromPath(tel.filename || tel.path),
-        tel.time_pos,
-        tel.duration
-      );
+      await ipc.historySaveProgress(historyPath, historyTitle, tel.time_pos, tel.duration);
       await refreshHistory();
     } catch {
       // Ignore save error
@@ -389,6 +481,8 @@ function MainAppWorkspace({
     async (filePath: string, startTime?: number) => {
       try {
         await saveCurrentProgress();
+        canonicalMediaSourceRef.current = null;
+        setHomePluginSlotId(null);
         setStage("cinema");
         metadataLoadedPathRef.current = "";
         metadataRetryCountRef.current = 0;
@@ -434,15 +528,21 @@ function MainAppWorkspace({
   );
 
   const openMediaUrl = useCallback(
-    async (url: string) => {
+    async (url: string, startTime?: number, title?: string) => {
       try {
         await saveCurrentProgress();
+        const handledByPlugin = await runtime.tryResolveUrl(url, { startTime });
+        if (handledByPlugin) {
+          return;
+        }
+        canonicalMediaSourceRef.current = { streamPath: url, sourceUrl: url, title };
+        setHomePluginSlotId(null);
         setStage("cinema");
         metadataLoadedPathRef.current = "";
         metadataRetryCountRef.current = 0;
         setTracks([]);
         setChapters([]);
-        await ipc.mpvOpenUrl(url);
+        await ipc.mpvOpenUrl(url, undefined, undefined, title, startTime ?? null);
         const tel = await ipc.mpvGetTelemetry();
         setTelemetry(tel);
         runtime.publishTelemetry(tel);
@@ -459,6 +559,7 @@ function MainAppWorkspace({
     },
     [saveCurrentProgress, setStage, runtime, refreshMediaMetadata, showToast, t]
   );
+  openMediaUrlRef.current = openMediaUrl;
 
   const handlePickMediaFile = useCallback(async () => {
     try {
@@ -806,7 +907,9 @@ function MainAppWorkspace({
   const handleReturnHome = useCallback(async () => {
     await saveCurrentProgress();
     await ipc.mpvCommand(["stop"]);
+    canonicalMediaSourceRef.current = null;
     setDrawerOpen(false);
+    setHomePluginSlotId(null);
     setStage("home");
     lastMediaPathRef.current = "";
     metadataLoadedPathRef.current = "";
@@ -824,7 +927,7 @@ function MainAppWorkspace({
   // Dual Keymap Engine global keyboard listener
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (settingsOpen) return;
+      if (settingsOpen || homePluginSlotId !== null) return;
       const action = matchKeymapAction(settings.keymap_preset, event);
       if (!action) return;
 
@@ -915,6 +1018,7 @@ function MainAppWorkspace({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [
     settingsOpen,
+    homePluginSlotId,
     settings.keymap_preset,
     stage,
     handlePickMediaFile,
@@ -1016,11 +1120,14 @@ function MainAppWorkspace({
         void slot.onClick();
         return;
       }
-      setStage("cinema");
-      setActiveDrawerTab(slot.pluginId);
-      setDrawerOpen(true);
+      const matchingInspector = runtime
+        .getSlots("inspector-tab")
+        .find((s) => s.pluginId === slot.pluginId);
+      if (matchingInspector) {
+        setHomePluginSlotId(matchingInspector.id);
+      }
     },
-    [setStage]
+    [runtime]
   );
 
   const handleSlotBadgeChange = useCallback(
@@ -1039,6 +1146,23 @@ function MainAppWorkspace({
   const inspectorSlots = runtime.getSlots("inspector-tab");
   const settingsSlots = runtime.getSlots("settings-tab");
 
+  const activeHomePluginSlot =
+    stage === "home" && homePluginSlotId
+      ? inspectorSlots.find(
+          (slot) => slot.id === homePluginSlotId || slot.pluginId === homePluginSlotId
+        ) ?? null
+      : null;
+
+  const activeHomePluginRecord = activeHomePluginSlot
+    ? plugins.find((p) => p.id === activeHomePluginSlot.pluginId) ?? null
+    : null;
+
+  useEffect(() => {
+    if (homePluginSlotId && !activeHomePluginSlot && stage === "home") {
+      setHomePluginSlotId(null);
+    }
+  }, [homePluginSlotId, activeHomePluginSlot, stage]);
+
   const pluginErrors: Record<string, string | undefined> = {};
   for (const p of plugins) {
     pluginErrors[p.id] = runtime.getPluginError(p.id);
@@ -1053,7 +1177,13 @@ function MainAppWorkspace({
           pluginSlots={emptyStateSlots}
           nativeDragOver={nativeDragOver}
           onPickFile={() => void handlePickMediaFile()}
-          onOpenFile={(path, start) => void openMediaFile(path, start)}
+          onOpenFile={(path, start) => {
+            if (path.startsWith("http://") || path.startsWith("https://")) {
+              void openMediaUrl(path, start);
+            } else {
+              void openMediaFile(path, start);
+            }
+          }}
           onOpenUrl={(url) => void openMediaUrl(url)}
           onClearHistory={() => {
             void ipc.historyClear().then(() => setHistory([]));
@@ -1135,6 +1265,13 @@ function MainAppWorkspace({
           }
         />
       )}
+
+      <PluginLaunchModal
+        slot={activeHomePluginSlot}
+        plugin={activeHomePluginRecord}
+        onClose={() => setHomePluginSlotId(null)}
+        onSlotBadgeChange={handleSlotBadgeChange}
+      />
 
       <SettingsModal
         open={settingsOpen}

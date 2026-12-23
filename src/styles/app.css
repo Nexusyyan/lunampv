@@ -254,11 +254,65 @@ dialog.luna-dialog {
   height: 100%;
   margin: auto;
   overflow: hidden;
+  opacity: 0;
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: 180ms;
+  transition-timing-function: var(--motion-ease);
+  transition-behavior: allow-discrete;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog.luna-dialog {
+    transform: translateY(6px) scale(0.985);
+  }
 }
 
 dialog.luna-dialog[open] {
   display: flex;
   flex-direction: column;
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog.luna-dialog[open] {
+    transform: translateY(0) scale(1);
+  }
+}
+
+@starting-style {
+  dialog.luna-dialog[open] {
+    opacity: 0;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    dialog.luna-dialog[open] {
+      transform: translateY(8px) scale(0.975);
+    }
+  }
+}
+
+/* Focused Plugin Launch Sheet -- Silver Nocturne refined proportions & glass rim */
+dialog.luna-dialog.luna-dialog-plugin {
+  width: min(492px, calc(100vw - 48px));
+  max-width: min(492px, calc(100vw - 48px));
+  height: fit-content;
+  max-height: min(636px, calc(100vh - 56px));
+  border-radius: var(--radius-drawer);
+  border: 1px solid rgba(15, 23, 42, 0.09);
+  background-color: rgba(255, 255, 255, 0.97);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 24px 60px -12px rgba(15, 23, 42, 0.18),
+    0 4px 16px -4px rgba(15, 23, 42, 0.08);
+}
+
+dialog.luna-dialog.luna-dialog-plugin[data-theme="dark"] {
+  border-color: rgba(226, 238, 255, 0.14);
+  background-color: rgba(19, 25, 38, 0.97);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 28px 72px -12px rgba(0, 0, 0, 0.62),
+    0 6px 20px -4px rgba(0, 0, 0, 0.42);
 }
 
 dialog.luna-dialog:focus {
@@ -270,11 +324,70 @@ dialog.luna-dialog:modal {
 }
 
 dialog.luna-dialog::backdrop {
-  background-color: rgba(6, 10, 18, 0.54);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+  background-color: rgba(6, 10, 18, 0);
+  backdrop-filter: blur(0px);
+  -webkit-backdrop-filter: blur(0px);
   overflow: hidden;
   overscroll-behavior: contain;
+  transition-property: background-color, backdrop-filter, display, overlay;
+  transition-duration: 180ms;
+  transition-timing-function: var(--motion-ease);
+  transition-behavior: allow-discrete;
+}
+
+dialog.luna-dialog[open]::backdrop {
+  background-color: rgba(6, 10, 18, 0.46);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+dialog.luna-dialog.luna-dialog-plugin[data-theme="light"][open]::backdrop {
+  background-color: rgba(15, 23, 42, 0.22);
+  backdrop-filter: blur(10px) saturate(140%);
+  -webkit-backdrop-filter: blur(10px) saturate(140%);
+}
+
+dialog.luna-dialog.luna-dialog-plugin[data-theme="dark"][open]::backdrop {
+  background-color: rgba(4, 7, 13, 0.6);
+  backdrop-filter: blur(12px) saturate(135%);
+  -webkit-backdrop-filter: blur(12px) saturate(135%);
+}
+
+@starting-style {
+  dialog.luna-dialog[open]::backdrop {
+    background-color: rgba(6, 10, 18, 0);
+    backdrop-filter: blur(0px);
+    -webkit-backdrop-filter: blur(0px);
+  }
+}
+
+.luna-plugin-modal-icon {
+  background-color: rgba(37, 99, 235, 0.1);
+  color: var(--luna-accent);
+  box-shadow: inset 0 0 0 1px rgba(37, 99, 235, 0.14);
+}
+
+[data-theme="dark"] .luna-plugin-modal-icon {
+  background-color: rgba(138, 180, 248, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(138, 180, 248, 0.18);
+}
+
+.luna-plugin-modal-close {
+  background-color: var(--luna-surface-subtle);
+  color: var(--luna-text-muted);
+  transition-property: background-color, color;
+  transition-duration: var(--motion-fast);
+  transition-timing-function: var(--motion-ease);
+}
+
+.luna-plugin-modal-close:hover {
+  background-color: var(--luna-surface-hover);
+  color: var(--luna-text-primary);
+}
+
+.luna-plugin-modal-close:focus-visible {
+  outline: 2px solid var(--luna-accent);
+  outline-offset: 2px;
 }
 
 /* Custom slim range inputs for seekbar and sliders */
@@ -366,7 +479,9 @@ input[type="range"].luna-range::-moz-range-thumb {
 @media (prefers-reduced-motion: reduce) {
   .luna-hud-transition,
   .luna-drawer-transition,
-  .luna-fast-transition {
+  .luna-fast-transition,
+  dialog.luna-dialog,
+  dialog.luna-dialog::backdrop {
     transition-duration: 0.01ms !important;
   }
 

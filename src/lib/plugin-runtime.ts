@@ -14,15 +14,25 @@ import type {
   PluginModuleExports,
   PluginSlotDescriptor,
   PluginTrayStatus,
+  PluginUrlOpenOptions,
+  PluginUrlResolverHandler,
   RegisteredPluginSlot,
   ToastTone,
 } from "../types/plugin";
+
+export interface PluginMediaOpenedMeta {
+  streamPath?: string;
+  sourceUrl?: string;
+  title?: string;
+}
 
 export interface PluginRuntimeHostCallbacks {
   onShowToast: (message: string, tone: ToastTone) => void;
   onOpenDrawerTab: (slotId: string) => void;
   onCloseDrawer: () => void;
-  onMediaOpened?: () => void;
+  onMediaOpened?: (meta?: PluginMediaOpenedMeta) => void;
+  onOpenMedia?: (url: string, options?: { startTime?: number; title?: string }) => Promise<void>;
+  getCanonicalSourceUrl?: () => string | null;
 }
 
 interface LoadedPluginHandle {
@@ -31,6 +41,7 @@ interface LoadedPluginHandle {
   blobUrls: string[];
   slotIds: Set<string>;
   wsConnections: Set<string>;
+  urlResolvers: Set<PluginUrlResolverHandler>;
 }
 
 const RELATIVE_SPECIFIER_RE =
@@ -153,6 +164,7 @@ export class PluginRuntime {
 
   private wsMessageHandlers = new Map<string, Set<(payload: string) => void>>();
   private wsCloseHandlers = new Map<string, Set<(reason: string) => void>>();
+  private urlResolvers = new Set<PluginUrlResolverHandler>();
   private wsCounter = 0;
 
   constructor(callbacks: PluginRuntimeHostCallbacks) {
@@ -324,6 +336,21 @@ export class PluginRuntime {
     this.notifyState();
   }
 
+  public async tryResolveUrl(
+    url: string,
+    options?: { startTime?: number }
+  ): Promise<boolean> {
+    for (const handler of Array.from(this.urlResolvers)) {
+      try {
+        const handled = await handler(url, options);
+        if (handled) return true;
+      } catch {
+        // Isolate plugin URL resolver failure so fallback playback still works
+      }
+    }
+    return false;
+  }
+
   public async loadPlugin(record: PluginRecord): Promise<void> {
     this.errors.delete(record.id);
     const sources = record.module_sources;
@@ -335,13 +362,20 @@ export class PluginRuntime {
 
     const slotIds = new Set<string>();
     const wsConnections = new Set<string>();
+    const pluginUrlResolvers = new Set<PluginUrlResolverHandler>();
     const pluginLocales = record.locales ?? {};
 
     const translate = (key: string, vars?: Record<string, string | number>): string => {
       return translateKey(this.locale, key, vars, pluginLocales);
     };
 
-    const ctx = this.createFrozenContext(record, translate, slotIds, wsConnections);
+    const ctx = this.createFrozenContext(
+      record,
+      translate,
+      slotIds,
+      wsConnections,
+      pluginUrlResolvers
+    );
 
     let blobUrls: string[] = [];
     try {
@@ -358,11 +392,15 @@ export class PluginRuntime {
         blobUrls,
         slotIds,
         wsConnections,
+        urlResolvers: pluginUrlResolvers,
       });
     } catch (err) {
       // Cleanup partial registrations if activation threw
       for (const id of slotIds) {
         this.slots.delete(id);
+      }
+      for (const resolver of pluginUrlResolvers) {
+        this.urlResolvers.delete(resolver);
       }
       for (const url of blobUrls) {
         try {
@@ -391,6 +429,9 @@ export class PluginRuntime {
     for (const slotId of handle.slotIds) {
       this.slots.delete(slotId);
     }
+    for (const resolver of handle.urlResolvers) {
+      this.urlResolvers.delete(resolver);
+    }
     for (const connId of handle.wsConnections) {
       const key = `${pluginId}:${connId}`;
       this.wsMessageHandlers.delete(key);
@@ -416,13 +457,15 @@ export class PluginRuntime {
     this.localeListeners.clear();
     this.themeListeners.clear();
     this.telemetryListeners.clear();
+    this.urlResolvers.clear();
   }
 
   private createFrozenContext(
     record: PluginRecord,
     translate: (key: string, vars?: Record<string, string | number>) => string,
     slotIds: Set<string>,
-    wsConnections: Set<string>
+    wsConnections: Set<string>,
+    pluginUrlResolvers: Set<PluginUrlResolverHandler>
   ): LunaPluginContext {
     const pluginId = record.id;
     const runtime = this;
@@ -443,16 +486,52 @@ export class PluginRuntime {
       getProperty: <T = unknown>(name: string) => ipc.mpvGetProperty<T>(name),
       openFile: async (path: string, startTime?: number) => {
         await ipc.mpvOpenFile(path, startTime);
-        runtime.callbacks.onMediaOpened?.();
+        runtime.callbacks.onMediaOpened?.({ streamPath: path });
       },
       openUrl: async (
         url: string,
         headers?: Record<string, string>,
         audioUrl?: string,
-        title?: string
+        title?: string,
+        options?: string | PluginUrlOpenOptions
       ) => {
-        await ipc.mpvOpenUrl(url, headers, audioUrl, title);
-        runtime.callbacks.onMediaOpened?.();
+        const parsedOpts: PluginUrlOpenOptions =
+          typeof options === "string" ? { sourceUrl: options } : options ?? {};
+        await ipc.mpvOpenUrl(url, headers, audioUrl, title, parsedOpts.startTime ?? null);
+        runtime.callbacks.onMediaOpened?.({
+          streamPath: url,
+          sourceUrl: parsedOpts.sourceUrl,
+          title: title ?? parsedOpts.title,
+        });
+      },
+      openMedia: async (url: string, options?: { startTime?: number; title?: string }) => {
+        if (runtime.callbacks.onOpenMedia) {
+          await runtime.callbacks.onOpenMedia(url, options);
+          return;
+        }
+        const handled = await runtime.tryResolveUrl(url, { startTime: options?.startTime });
+        if (handled) return;
+        await ipc.mpvOpenUrl(url, undefined, undefined, options?.title, options?.startTime ?? null);
+        runtime.callbacks.onMediaOpened?.({
+          streamPath: url,
+          sourceUrl: url,
+          title: options?.title,
+        });
+      },
+      getCanonicalSourceUrl: () => {
+        if (runtime.callbacks.getCanonicalSourceUrl) {
+          return runtime.callbacks.getCanonicalSourceUrl();
+        }
+        const currentPath = runtime.telemetry.path || "";
+        return /^https?:\/\//i.test(currentPath) ? currentPath : null;
+      },
+      registerUrlResolver: (handler: PluginUrlResolverHandler) => {
+        runtime.urlResolvers.add(handler);
+        pluginUrlResolvers.add(handler);
+        return () => {
+          runtime.urlResolvers.delete(handler);
+          pluginUrlResolvers.delete(handler);
+        };
       },
       runBenchmark: (durationSecs = 15) => ipc.mpvRunBenchmark(durationSecs),
     });

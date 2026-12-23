@@ -797,6 +797,7 @@ export function SettingsModal({
                   slot={activePluginSlot}
                   locale={locale}
                   theme={theme}
+                  surface="settings"
                 />
               </div>
             </div>

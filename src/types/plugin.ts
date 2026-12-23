@@ -13,11 +13,27 @@ import type {
 
 export type ToastTone = "info" | "success" | "warning" | "danger" | "error";
 
+export type PluginMountSurface = "cinema" | "dialog" | "settings";
+
+export interface PluginUrlOpenOptions {
+  sourceUrl?: string;
+  startTime?: number;
+  title?: string;
+}
+
+export type PluginUrlResolverHandler = (
+  url: string,
+  options?: { startTime?: number }
+) => boolean | Promise<boolean>;
+
 export interface PluginSlotMountApi {
   getLocale: () => Locale;
   getTheme: () => ResolvedTheme;
+  getSurface?: () => PluginMountSurface;
   t: (key: string, vars?: Record<string, string | number>) => string;
-  onUpdate: (cb: (state: { locale: Locale; theme: ResolvedTheme }) => void) => () => void;
+  onUpdate: (
+    cb: (state: { locale: Locale; theme: ResolvedTheme; surface?: PluginMountSurface }) => void
+  ) => () => void;
   setBadge: (badge: string | undefined) => void;
 }
 
@@ -68,8 +84,12 @@ export interface LunaPluginContext {
       url: string,
       headers?: Record<string, string>,
       audioUrl?: string,
-      title?: string
+      title?: string,
+      options?: string | PluginUrlOpenOptions
     ): Promise<void>;
+    openMedia?(url: string, options?: { startTime?: number; title?: string }): Promise<void>;
+    getCanonicalSourceUrl?(): string | null;
+    registerUrlResolver?(handler: PluginUrlResolverHandler): () => void;
     runBenchmark(durationSecs?: number): Promise<BenchmarkReport>;
   };
   readonly storage: {

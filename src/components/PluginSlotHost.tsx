@@ -14,7 +14,11 @@ import {
 import { cn } from "../lib/cn";
 import { useI18n } from "../lib/i18n";
 import type { Locale, PluginRecord, ResolvedTheme } from "../types/ipc";
-import type { PluginSlotMountApi, RegisteredPluginSlot } from "../types/plugin";
+import type {
+  PluginMountSurface,
+  PluginSlotMountApi,
+  RegisteredPluginSlot,
+} from "../types/plugin";
 
 export function PluginSlotIcon({ name, size = 15 }: { name?: string; size?: number }) {
   switch (name) {
@@ -78,6 +82,7 @@ interface PluginSlotMountProps {
   slot: RegisteredPluginSlot;
   locale: Locale;
   theme: ResolvedTheme;
+  surface?: PluginMountSurface;
   onBadgeChange?: (slotId: string, badge: string | undefined) => void;
   className?: string;
 }
@@ -86,26 +91,29 @@ export function PluginSlotMount({
   slot,
   locale,
   theme,
+  surface = "cinema",
   onBadgeChange,
   className,
 }: PluginSlotMountProps) {
   const { t } = useI18n();
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const listenersRef = useRef(new Set<(state: { locale: Locale; theme: ResolvedTheme }) => void>());
-  const latestRef = useRef({ locale, theme, translate: slot.translate });
+  const listenersRef = useRef(
+    new Set<(state: { locale: Locale; theme: ResolvedTheme; surface?: PluginMountSurface }) => void>()
+  );
+  const latestRef = useRef({ locale, theme, surface, translate: slot.translate });
   const [mountError, setMountError] = useState<string | null>(null);
 
-  latestRef.current = { locale, theme, translate: slot.translate };
+  latestRef.current = { locale, theme, surface, translate: slot.translate };
 
   useEffect(() => {
     for (const cb of listenersRef.current) {
       try {
-        cb({ locale, theme });
+        cb({ locale, theme, surface });
       } catch {
         // Isolate plugin update listener failure
       }
     }
-  }, [locale, theme]);
+  }, [locale, theme, surface]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -116,6 +124,7 @@ export function PluginSlotMount({
     const api: PluginSlotMountApi = {
       getLocale: () => latestRef.current.locale,
       getTheme: () => latestRef.current.theme,
+      getSurface: () => latestRef.current.surface,
       t: (key, vars) => latestRef.current.translate(key, vars),
       onUpdate: (cb) => {
         listenersRef.current.add(cb);

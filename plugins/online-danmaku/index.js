@@ -31,38 +31,87 @@ const STYLE_ID = "luna-plugin-style-online-danmaku";
 const STORAGE_KEY = "online_danmaku_prefs";
 const AREA_OPTIONS = [0.25, 0.5, 0.75, 1.0];
 
+const PLAY_SVG =
+  '<svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true"><path d="M4.2 3.1a.9.9 0 0 1 1.35-.77l7.5 4.4a.9.9 0 0 1 0 1.54l-7.5 4.4A.9.9 0 0 1 4.2 11.9V3.1Z"/></svg>';
+
 const PLUGIN_CSS = `
 .od-root {
+  --od-card-bg: rgba(255, 255, 255, 0.045);
+  --od-card-border: rgba(226, 238, 255, 0.12);
+  --od-input-bg: rgba(0, 0, 0, 0.28);
+  --od-input-border: rgba(226, 238, 255, 0.16);
+  --od-focus-ring: rgba(138, 180, 248, 0.24);
+  --od-text: var(--color-cinema-text-primary, #f8fafc);
+  --od-text-sub: var(--color-cinema-text-secondary, #cbd5e1);
+  --od-text-muted: var(--color-dark-text-muted, #94a3b8);
+  --od-accent: var(--color-dark-accent, #8ab4f8);
+  --od-accent-hover: var(--color-dark-accent-hover, #a8c7fa);
+  --od-on-accent: var(--color-dark-on-accent, #0b1220);
+  --od-btn-bg: rgba(255, 255, 255, 0.07);
+  --od-btn-hover: rgba(255, 255, 255, 0.13);
+  --od-btn-border: rgba(226, 238, 255, 0.15);
+  --od-track-bg: rgba(226, 238, 255, 0.18);
+  --od-switch-off: rgba(148, 163, 184, 0.3);
+
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-md, 12px);
+  gap: 12px;
   font-family: var(--font-body, -apple-system, BlinkMacSystemFont, sans-serif);
-  font-size: var(--text-body, 13.5px);
-  line-height: var(--leading-body, 1.45);
-  color: var(--color-cinema-text-primary, #f8fafc);
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--od-text);
 }
-.od-root[data-surface="settings"] {
-  color: var(--color-dark-text-primary, #f1f5f9);
+.od-root[data-surface="settings"],
+.od-root[data-surface="dialog"] {
+  --od-card-bg: var(--color-dark-surface-elevated, #1a2233);
+  --od-card-border: var(--color-dark-border, #263248);
+  --od-input-bg: var(--color-dark-canvas, #0c1018);
+  --od-input-border: var(--color-dark-border-strong, #364663);
+  --od-text: var(--color-dark-text-primary, #f1f5f9);
+  --od-text-sub: var(--color-dark-text-secondary, #cbd5e1);
+  --od-text-muted: var(--color-dark-text-muted, #94a3b8);
+  --od-btn-bg: rgba(255, 255, 255, 0.06);
+  --od-btn-hover: rgba(255, 255, 255, 0.11);
+  --od-btn-border: var(--color-dark-border, #263248);
+  --od-track-bg: rgba(148, 163, 184, 0.25);
 }
-.od-root[data-surface="settings"][data-theme="light"] {
-  color: var(--color-light-text-primary, #0f172a);
+.od-root[data-surface="settings"][data-theme="light"],
+.od-root[data-surface="dialog"][data-theme="light"] {
+  --od-card-bg: var(--color-light-canvas, #f4f6fa);
+  --od-card-border: var(--color-light-border, #dce3ee);
+  --od-input-bg: var(--color-light-surface, #ffffff);
+  --od-input-border: var(--color-light-border-strong, #c2cdde);
+  --od-focus-ring: rgba(37, 99, 235, 0.15);
+  --od-text: var(--color-light-text-primary, #0f172a);
+  --od-text-sub: var(--color-light-text-secondary, #334155);
+  --od-text-muted: var(--color-light-text-muted, #64748b);
+  --od-accent: var(--color-light-accent, #2563eb);
+  --od-accent-hover: var(--color-light-accent-hover, #1d4ed8);
+  --od-on-accent: var(--color-light-on-accent, #ffffff);
+  --od-btn-bg: var(--color-light-surface, #ffffff);
+  --od-btn-hover: var(--color-light-surface-subtle, #edf1f7);
+  --od-btn-border: var(--color-light-border, #dce3ee);
+  --od-track-bg: #cbd5e1;
+  --od-switch-off: rgba(148, 163, 184, 0.44);
+}
+
+.od-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px 14px;
+  border-radius: 12px;
+  background: var(--od-card-bg);
+  border: 1px solid var(--od-card-border);
+}
+.od-root[data-surface="inspector"] .od-card {
+  padding: 11px 12px;
+  gap: 9px;
 }
 .od-section {
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-sm, 8px);
-  padding-bottom: var(--spacing-md, 12px);
-  border-bottom: 1px solid var(--color-cinema-hairline, rgba(226, 238, 255, 0.18));
-}
-.od-section:last-child {
-  border-bottom: none;
-  padding-bottom: 0;
-}
-.od-root[data-surface="settings"] .od-section {
-  border-bottom-color: var(--color-dark-border, #263248);
-}
-.od-root[data-surface="settings"][data-theme="light"] .od-section {
-  border-bottom-color: var(--color-light-border, #dce3ee);
+  gap: 8px;
 }
 .od-head {
   display: flex;
@@ -72,66 +121,92 @@ const PLUGIN_CSS = `
 }
 .od-title {
   margin: 0;
-  font-size: var(--text-label, 12.5px);
+  font-size: 12px;
   font-weight: 600;
-  color: var(--color-cinema-text-secondary, #cbd5e1);
-}
-.od-root[data-surface="settings"][data-theme="light"] .od-title {
-  color: var(--color-light-text-secondary, #334155);
+  color: var(--od-text-sub);
 }
 .od-label {
   font-size: 11.5px;
   font-weight: 500;
-  color: var(--color-cinema-text-secondary, #cbd5e1);
-}
-.od-root[data-surface="settings"][data-theme="light"] .od-label {
-  color: var(--color-light-text-secondary, #334155);
+  color: var(--od-text-sub);
 }
 .od-muted {
   font-size: 11.5px;
-  color: var(--color-cinema-text-secondary, #cbd5e1);
-}
-.od-root[data-surface="settings"][data-theme="light"] .od-muted {
-  color: var(--color-light-text-muted, #475569);
+  line-height: 1.4;
+  color: var(--od-text-muted);
 }
 .od-field {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
+  min-width: 0;
 }
-.od-input, .od-textarea {
+.od-grid-2 {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px 14px;
+}
+.od-divider {
+  height: 1px;
+  background: var(--od-card-border);
+  margin: 2px 0;
+}
+
+.od-input,
+.od-textarea {
   width: 100%;
   box-sizing: border-box;
-  padding: 7px 9px;
-  border-radius: var(--radius-sm, 8px);
-  border: 1px solid var(--color-cinema-hairline, rgba(226, 238, 255, 0.18));
-  background: rgba(0, 0, 0, 0.28);
-  color: var(--color-cinema-text-primary, #f8fafc);
+  border-radius: 9px;
+  border: 1px solid var(--od-input-border);
+  background: var(--od-input-bg);
+  color: var(--od-text);
+  font-size: 13px;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+.od-input {
+  height: 36px;
+  padding: 0 11px;
+}
+.od-input-hero {
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 10px;
   font-size: 12.5px;
+}
+.od-root[data-surface="inspector"] .od-input {
+  height: 32px;
+  padding: 0 9px;
+  border-radius: 8px;
+  font-size: 12.5px;
+}
+.od-textarea {
+  min-height: 54px;
+  padding: 8px 10px;
+  resize: vertical;
+  font-size: 12px;
+  font-family: var(--font-body, -apple-system, BlinkMacSystemFont, sans-serif);
+}
+.od-input::placeholder,
+.od-textarea::placeholder {
+  color: var(--od-text-muted);
+  opacity: 0.72;
+}
+.od-input:focus,
+.od-textarea:focus {
+  outline: none;
+  border-color: var(--od-accent);
+  box-shadow: 0 0 0 3px var(--od-focus-ring);
 }
 .od-input-mono {
   font-family: var(--font-telemetry, ui-monospace, monospace);
   font-size: 12px;
 }
-.od-textarea {
-  min-height: 54px;
-  resize: vertical;
-  font-family: var(--font-body, -apple-system, BlinkMacSystemFont, sans-serif);
-}
-.od-root[data-surface="settings"] .od-input {
-  background: var(--color-dark-canvas, #0c1018);
-  border-color: var(--color-dark-border, #263248);
-  color: var(--color-dark-text-primary, #f1f5f9);
-}
-.od-root[data-surface="settings"][data-theme="light"] .od-input {
-  background: var(--color-light-surface, #ffffff);
-  border-color: var(--color-light-border-strong, #c2cdde);
-  color: var(--color-light-text-primary, #0f172a);
-}
+
 .od-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
+  min-width: 0;
 }
 .od-row-between {
   display: flex;
@@ -139,146 +214,323 @@ const PLUGIN_CSS = `
   justify-content: space-between;
   gap: 8px;
 }
+
 .od-btn {
-  padding: 6px 10px;
-  border-radius: var(--radius-sm, 8px);
-  border: 1px solid var(--color-cinema-hairline, rgba(226, 238, 255, 0.18));
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--color-cinema-text-primary, #f8fafc);
-  font-size: var(--text-label, 12.5px);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 9px;
+  border: 1px solid var(--od-btn-border);
+  background: var(--od-btn-bg);
+  color: var(--od-text);
+  font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
-  transition: opacity 140ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: background-color 140ms ease, transform 120ms ease, opacity 140ms ease;
 }
-.od-btn:hover {
-  background: rgba(255, 255, 255, 0.12);
+.od-root[data-surface="inspector"] .od-btn {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: 12px;
+}
+.od-btn-sm {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 7px;
+  font-size: 11.5px;
+}
+.od-btn-hero {
+  height: 40px;
+  padding: 0 16px;
+  border-radius: 10px;
+  font-size: 13px;
+}
+.od-btn:hover:not(:disabled) {
+  background: var(--od-btn-hover);
+}
+.od-btn:active:not(:disabled) {
+  transform: scale(0.985);
+}
+.od-btn:focus-visible {
+  outline: 2px solid var(--od-accent);
+  outline-offset: 2px;
 }
 .od-btn:disabled {
-  opacity: 0.5;
+  opacity: 0.48;
   cursor: default;
 }
 .od-btn-primary {
-  background: var(--color-dark-accent, #8ab4f8);
+  background: var(--od-accent);
   border-color: transparent;
-  color: var(--color-dark-on-accent, #0b1220);
+  color: var(--od-on-accent);
   font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.12);
 }
 .od-btn-primary:hover:not(:disabled) {
-  background: var(--color-dark-accent-hover, #a8c7fa);
-  color: var(--color-dark-on-accent, #0b1220);
+  background: var(--od-accent-hover);
+  color: var(--od-on-accent);
 }
-.od-root[data-surface="settings"][data-theme="light"] .od-btn {
-  background: var(--color-light-surface-subtle, #edf1f7);
-  border-color: var(--color-light-border, #dce3ee);
-  color: var(--color-light-text-primary, #0f172a);
-}
-.od-root[data-surface="settings"][data-theme="light"] .od-btn:hover:not(:disabled) {
-  background: var(--color-light-surface-hover, #e4eaf3);
-}
-.od-root[data-surface="settings"][data-theme="light"] .od-btn-primary {
-  background: var(--color-light-accent, #2563eb);
+.od-btn-ghost {
+  background: transparent;
   border-color: transparent;
-  color: var(--color-light-on-accent, #ffffff);
+  color: var(--od-text-muted);
 }
-.od-root[data-surface="settings"][data-theme="light"] .od-btn-primary:hover:not(:disabled) {
-  background: var(--color-light-accent-hover, #1d4ed8);
-  color: var(--color-light-on-accent, #ffffff);
+.od-btn-ghost:hover:not(:disabled) {
+  background: var(--od-btn-hover);
+  color: var(--od-text);
 }
+
+/* Custom accessible toggle switch */
+.od-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+  user-select: none;
+}
+.od-switch {
+  -webkit-appearance: none;
+  appearance: none;
+  position: relative;
+  width: 34px;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--od-switch-off);
+  border: none;
+  cursor: pointer;
+  flex-shrink: 0;
+  margin: 0;
+  transition: background-color 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.od-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.od-switch:checked {
+  background: var(--od-accent);
+}
+.od-switch:checked::after {
+  transform: translateX(14px);
+}
+.od-switch:focus-visible {
+  outline: 2px solid var(--od-accent);
+  outline-offset: 2px;
+}
+
+/* Custom slim hairline slider matching LunaMPV design tokens */
+.od-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 4px;
+  margin: 6px 0;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--od-accent) 0%,
+    var(--od-accent) var(--pct, 50%),
+    var(--od-track-bg) var(--pct, 50%),
+    var(--od-track-bg) 100%
+  );
+  cursor: pointer;
+}
+.od-slider:focus-visible {
+  outline: 2px solid var(--od-accent);
+  outline-offset: 4px;
+}
+.od-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: transparent;
+}
+.od-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1.5px solid var(--od-accent);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.22);
+  transition: transform 120ms ease;
+}
+.od-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.1);
+}
+.od-slider::-moz-range-track {
+  height: 4px;
+  border-radius: 999px;
+  background: transparent;
+}
+.od-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1.5px solid var(--od-accent);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.22);
+}
+
+/* Accessible collapsible disclosure per Modern Web Guidance */
+.od-disclosure {
+  border-top: 1px solid var(--od-card-border);
+  padding-top: 8px;
+}
+.od-disclosure > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--od-text-muted);
+  cursor: pointer;
+  user-select: none;
+}
+.od-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+.od-disclosure > summary:hover {
+  color: var(--od-text);
+}
+.od-disclosure > summary::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-right: 1.6px solid currentColor;
+  border-bottom: 1.6px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 160ms ease;
+  margin-right: 2px;
+  flex-shrink: 0;
+}
+.od-disclosure[open] > summary::before {
+  transform: rotate(45deg);
+}
+.od-disclosure-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 10px;
+}
+
 .od-tiers {
   display: flex;
   flex-wrap: wrap;
   gap: 5px;
 }
 .od-tier-btn {
-  padding: 4px 8px;
-  border-radius: var(--radius-xs, 6px);
-  border: 1px solid var(--color-cinema-hairline, rgba(226, 238, 255, 0.18));
-  background: rgba(255, 255, 255, 0.05);
-  color: var(--color-cinema-text-primary, #f8fafc);
+  padding: 4px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--od-btn-border);
+  background: var(--od-btn-bg);
+  color: var(--od-text);
   font-family: var(--font-telemetry, ui-monospace, monospace);
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
 }
 .od-tier-btn[data-active="true"] {
-  background: var(--color-dark-accent, #8ab4f8);
-  color: var(--color-dark-on-accent, #0b1220);
+  background: var(--od-accent);
+  color: var(--od-on-accent);
   border-color: transparent;
 }
+
 .od-seg {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 4px;
+  gap: 3px;
   padding: 3px;
-  border-radius: var(--radius-md, 10px);
-  background: rgba(0, 0, 0, 0.28);
-  border: 1px solid var(--color-cinema-hairline, rgba(226, 238, 255, 0.18));
+  border-radius: 9px;
+  background: var(--od-input-bg);
+  border: 1px solid var(--od-card-border);
 }
 .od-seg-btn {
-  padding: 5px 4px;
+  height: 26px;
   border: none;
-  border-radius: var(--radius-xs, 6px);
+  border-radius: 6px;
   background: transparent;
-  color: var(--color-cinema-text-secondary, #cbd5e1);
+  color: var(--od-text-muted);
   font-family: var(--font-telemetry, ui-monospace, monospace);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
 .od-seg-btn[data-active="true"] {
-  background: var(--color-dark-accent, #8ab4f8);
-  color: var(--color-dark-on-accent, #0b1220);
+  background: var(--od-accent);
+  color: var(--od-on-accent);
   font-weight: 600;
 }
-.od-slider {
-  width: 100%;
-  accent-color: var(--color-dark-accent, #8ab4f8);
-}
+
 .od-tnum {
   font-family: var(--font-telemetry, ui-monospace, monospace);
-  font-size: 11.5px;
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
-  color: var(--color-cinema-text-secondary, #cbd5e1);
+  color: var(--od-text-muted);
 }
 .od-pill {
   display: inline-flex;
   align-items: center;
+  gap: 5px;
   padding: 2px 8px;
-  border-radius: var(--radius-pill, 999px);
+  border-radius: 999px;
   font-family: var(--font-telemetry, ui-monospace, monospace);
   font-size: 11px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   background: rgba(255, 255, 255, 0.08);
-  color: var(--color-cinema-text-secondary, #cbd5e1);
+  color: var(--od-text-sub);
+}
+.od-root[data-surface="dialog"][data-theme="light"] .od-pill,
+.od-root[data-surface="settings"][data-theme="light"] .od-pill {
+  background: var(--color-light-surface-hover, #e4eaf3);
+  color: var(--color-light-text-secondary, #334155);
 }
 .od-pill[data-tone="ok"] {
   background: rgba(74, 222, 128, 0.16);
   color: var(--color-dark-success, #4ade80);
 }
-.od-root[data-surface="settings"][data-theme="light"] .od-pill[data-tone="ok"] {
+.od-root[data-surface="settings"][data-theme="light"] .od-pill[data-tone="ok"],
+.od-root[data-surface="dialog"][data-theme="light"] .od-pill[data-tone="ok"] {
   background: rgba(21, 128, 61, 0.12);
   color: var(--color-light-success, #15803d);
+}
+.od-dot-ok {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: currentColor;
 }
 .od-qr-box {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
   padding: 12px;
-  border-radius: var(--radius-md, 10px);
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid var(--color-cinema-hairline, rgba(226, 238, 255, 0.18));
-}
-.od-root[data-surface="settings"][data-theme="light"] .od-qr-box {
-  background: var(--color-light-surface-subtle, #edf1f7);
-  border-color: var(--color-light-border, #dce3ee);
+  border-radius: 10px;
+  background: var(--od-input-bg);
+  border: 1px solid var(--od-card-border);
 }
 .od-qr-frame {
   padding: 8px;
-  border-radius: var(--radius-sm, 8px);
+  border-radius: 8px;
   background: #ffffff;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
   line-height: 0;
 }
 .od-canvas-host {
@@ -294,15 +546,10 @@ const PLUGIN_CSS = `
   height: 100%;
   pointer-events: none;
 }
-.od-check {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12.5px;
-  cursor: pointer;
-}
 @media (prefers-reduced-motion: reduce) {
-  .od-btn { transition: none; }
+  .od-btn, .od-switch, .od-switch::after, .od-slider::-webkit-slider-thumb, .od-disclosure > summary::before {
+    transition: none;
+  }
 }
 `;
 
@@ -317,8 +564,8 @@ function injectStyle() {
 
 function removeStyle() {
   if (typeof document === "undefined") return;
-  const el = document.getElementById(STYLE_ID);
-  if (el && el.parentNode) el.parentNode.removeChild(el);
+  const elNode = document.getElementById(STYLE_ID);
+  if (elNode && elNode.parentNode) elNode.parentNode.removeChild(elNode);
 }
 
 function formatVars(template, vars) {
@@ -363,6 +610,11 @@ function el(tag, attrs, children) {
   return node;
 }
 
+function sliderPercent(value, min, max) {
+  const pct = ((Number(value) - Number(min)) / (Number(max) - Number(min))) * 100;
+  return `${Math.max(0, Math.min(100, pct)).toFixed(1)}%`;
+}
+
 export function activate(ctx) {
   injectStyle();
   const tr = makeTranslator(ctx);
@@ -376,6 +628,7 @@ export function activate(ctx) {
     preferredTierId: "auto",
     cidInput: "",
     danmakuCount: 0,
+    dialogDanmakuExpanded: false,
     config: { ...DEFAULT_DANMAKU_CONFIG },
     authSummary: { loggedIn: false, userIdMasked: "" },
     qrSession: null, // { svg, qrcodeKey, status, errorMsg }
@@ -450,7 +703,7 @@ export function activate(ctx) {
     notifyUI();
   }
 
-  async function saveDanmakuConfig() {
+  async function saveDanmakuConfig(shouldNotify = true) {
     engine.setConfig(state.config);
     state.danmakuCount = engine.getTotalCount();
     if (renderer) renderer.refreshLoop();
@@ -462,7 +715,7 @@ export function activate(ctx) {
         // Ignore storage write error.
       }
     }
-    notifyUI();
+    if (shouldNotify) notifyUI();
   }
 
   async function loadBilibiliDanmakuByCid(cid) {
@@ -519,18 +772,25 @@ export function activate(ctx) {
     notifyUI();
   }
 
-  async function playResolvedTier(tier, userChosen = false) {
+  async function playResolvedTier(tier, userChosen = false, startTime = undefined) {
     if (!tier || !ctx.mpv || typeof ctx.mpv.openUrl !== "function") return;
     state.selectedTierId = tier.id;
     if (userChosen) {
       state.preferredTierId = tier.id;
     }
     const title = state.resolved ? state.resolved.title : undefined;
+    const sourceUrl = state.resolved ? state.resolved.webpageUrl : undefined;
+    const openOpts = {};
+    if (sourceUrl) openOpts.sourceUrl = sourceUrl;
+    if (typeof startTime === "number" && Number.isFinite(startTime) && startTime > 0) {
+      openOpts.startTime = startTime;
+    }
     await ctx.mpv.openUrl(
       tier.videoUrl,
       tier.headers || {},
       tier.audioUrl || undefined,
       title,
+      Object.keys(openOpts).length > 0 ? openOpts : undefined,
     );
     if (ctx.ui && ctx.ui.showToast) {
       ctx.ui.showToast(
@@ -541,9 +801,16 @@ export function activate(ctx) {
     notifyUI();
   }
 
-  async function resolveAndPlay() {
+  async function resolveAndPlay(options = {}) {
     if (state.resolving) return;
-    const check = validateStreamUrl(state.inputUrl);
+    const targetInput =
+      typeof options.urlOverride === "string" && options.urlOverride.trim()
+        ? options.urlOverride.trim()
+        : state.inputUrl;
+    if (typeof options.urlOverride === "string" && options.urlOverride.trim()) {
+      state.inputUrl = options.urlOverride.trim();
+    }
+    const check = validateStreamUrl(targetInput);
     if (!check.ok) {
       if (ctx.ui && ctx.ui.showToast) {
         ctx.ui.showToast(tr("toast.invalidUrl"), "warning");
@@ -562,8 +829,6 @@ export function activate(ctx) {
       }
 
       let resolved = null;
-      // For logged-in Bilibili playback, query Bilibili's WBI playurl API directly so VIP tiers
-      // (4K, 1080P60, 1080P+) and official non-PCDN backup CDNs are returned without yt-dlp cookie limits.
       if (check.kind === "bilibili" && cookieHeader && ctx.httpFetch) {
         try {
           resolved = await resolveBilibiliViaApi(ctx.httpFetch, check.url, cookieHeader);
@@ -614,7 +879,7 @@ export function activate(ctx) {
         throw new Error("No playable stream formats returned");
       }
 
-      await playResolvedTier(tier, false);
+      await playResolvedTier(tier, false, options.startTime);
       if (resolved.cid) {
         void loadBilibiliDanmakuByCid(resolved.cid);
       }
@@ -640,7 +905,7 @@ export function activate(ctx) {
       const qr = await generateBilibiliQr(ctx.httpFetch);
       state.qrSession = {
         qrcodeKey: qr.qrcodeKey,
-        svg: renderQrSvg(qr.url, { sizePx: 168 }),
+        svg: renderQrSvg(qr.url, { sizePx: 164 }),
         status: "waiting",
         errorMsg: "",
       };
@@ -707,34 +972,78 @@ export function activate(ctx) {
     notifyUI();
   }
 
-  function renderAuthSection() {
-    const authSection = el("div", { className: "od-section" }, [
-      el("div", { className: "od-head" }, [
-        el("h4", { className: "od-title", textContent: tr("section.account") }),
-        state.authSummary.loggedIn
-          ? el("span", {
-              className: "od-pill",
-              "data-tone": "ok",
-              textContent: tr("status.loggedIn", {
-                uid: state.authSummary.userIdMasked,
-              }),
-            })
-          : null,
+  function makeSliderField({ label, min, max, step, value, formatValue, onUpdate }) {
+    const valEl = el("span", {
+      className: "od-tnum",
+      textContent: formatValue(value),
+    });
+    const slider = el("input", {
+      type: "range",
+      className: "od-slider",
+      min: String(min),
+      max: String(max),
+      step: String(step),
+      value: String(value),
+      onInput: (e) => {
+        const nextVal = Number(e.target.value);
+        valEl.textContent = formatValue(nextVal);
+        slider.style.setProperty("--pct", sliderPercent(nextVal, min, max));
+        onUpdate(nextVal, false);
+      },
+      onChange: (e) => {
+        const nextVal = Number(e.target.value);
+        valEl.textContent = formatValue(nextVal);
+        slider.style.setProperty("--pct", sliderPercent(nextVal, min, max));
+        onUpdate(nextVal, true);
+      },
+    });
+    slider.style.setProperty("--pct", sliderPercent(value, min, max));
+
+    return el("label", { className: "od-field" }, [
+      el("div", { className: "od-row-between" }, [
+        el("span", { className: "od-label", textContent: label }),
+        valEl,
       ]),
+      slider,
     ]);
+  }
+
+  function renderAuthCard(compact = false) {
+    const card = el("div", { className: compact ? "od-card" : "od-section" });
 
     if (state.authSummary.loggedIn) {
-      authSection.appendChild(
-        el("button", {
-          type: "button",
-          className: "od-btn",
-          textContent: tr("btn.logout"),
-          onClick: () => {
-            void logoutBilibili();
-          },
-        }),
+      card.appendChild(
+        el("div", { className: "od-row-between" }, [
+          el("div", { className: "od-row" }, [
+            el("h4", { className: "od-title", textContent: tr("section.account") }),
+            el("span", { className: "od-pill", "data-tone": "ok" }, [
+              el("span", { className: "od-dot-ok" }),
+              el("span", {
+                textContent: tr("status.loggedIn", {
+                  uid: state.authSummary.userIdMasked,
+                }),
+              }),
+            ]),
+          ]),
+          el("button", {
+            type: "button",
+            className: "od-btn od-btn-ghost od-btn-sm",
+            textContent: tr("btn.logout"),
+            onClick: () => {
+              void logoutBilibili();
+            },
+          }),
+        ]),
       );
-    } else if (state.qrSession) {
+      return card;
+    }
+
+    if (state.qrSession) {
+      card.appendChild(
+        el("div", { className: "od-head" }, [
+          el("h4", { className: "od-title", textContent: tr("section.account") }),
+        ]),
+      );
       const qrBox = el("div", { className: "od-qr-box" });
       if (state.qrSession.svg) {
         qrBox.appendChild(
@@ -759,7 +1068,7 @@ export function activate(ctx) {
         el("div", { className: "od-row" }, [
           el("button", {
             type: "button",
-            className: "od-btn od-btn-primary",
+            className: "od-btn od-btn-primary od-btn-sm",
             textContent: tr("btn.qrRefresh"),
             onClick: () => {
               void startQrLogin();
@@ -767,7 +1076,7 @@ export function activate(ctx) {
           }),
           el("button", {
             type: "button",
-            className: "od-btn",
+            className: "od-btn od-btn-sm",
             textContent: tr("btn.qrCancel"),
             onClick: () => {
               stopQrPolling();
@@ -777,33 +1086,210 @@ export function activate(ctx) {
           }),
         ]),
       );
-      authSection.appendChild(qrBox);
-    } else {
-      authSection.appendChild(
-        el("div", { className: "od-muted", textContent: tr("status.loggedOut") }),
-      );
-      authSection.appendChild(
+      card.appendChild(qrBox);
+      return card;
+    }
+
+    card.appendChild(
+      el("div", { className: "od-row-between" }, [
+        el("div", { className: "od-field", style: "gap: 2px;" }, [
+          el("h4", { className: "od-title", textContent: tr("section.account") }),
+          el("span", { className: "od-muted", textContent: tr("status.loggedOut") }),
+        ]),
         el("button", {
           type: "button",
-          className: "od-btn od-btn-primary",
+          className: "od-btn od-btn-sm",
           textContent: tr("btn.qrStart"),
           onClick: () => {
             void startQrLogin();
           },
         }),
+      ]),
+    );
+    return card;
+  }
+
+  function renderDanmakuControls(isDialog) {
+    const fileInput = el("input", {
+      type: "file",
+      accept: ".xml,text/xml,application/xml",
+      style: "display:none",
+    });
+    fileInput.addEventListener("change", (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === "string") {
+          loadDanmakuXmlText(reader.result);
+        }
+      };
+      reader.readAsText(file);
+    });
+
+    const cidInput = el("input", {
+      type: "text",
+      className: "od-input od-input-mono",
+      placeholder: tr("field.cid"),
+      value: state.cidInput,
+      onInput: (e) => {
+        state.cidInput = e.target.value;
+      },
+    });
+
+    const areaSeg = el("div", { className: "od-seg" });
+    for (const ratio of AREA_OPTIONS) {
+      areaSeg.appendChild(
+        el("button", {
+          type: "button",
+          className: "od-seg-btn",
+          "data-active": Math.abs(state.config.areaRatio - ratio) < 0.01 ? "true" : "false",
+          textContent: `${Math.round(ratio * 100)}%`,
+          onClick: () => {
+            state.config.areaRatio = ratio;
+            void saveDanmakuConfig(true);
+          },
+        }),
       );
     }
 
-    return authSection;
+    const opacitySlider = makeSliderField({
+      label: tr("field.opacity"),
+      min: 0.15,
+      max: 1,
+      step: 0.05,
+      value: state.config.opacity,
+      formatValue: (v) => `${Math.round(v * 100)}%`,
+      onUpdate: (v, commit) => {
+        state.config.opacity = v;
+        if (commit) void saveDanmakuConfig(false);
+        else engine.setConfig(state.config);
+      },
+    });
+
+    const fontSlider = makeSliderField({
+      label: tr("field.fontSize"),
+      min: 14,
+      max: 40,
+      step: 1,
+      value: state.config.fontSize,
+      formatValue: (v) => `${v}px`,
+      onUpdate: (v, commit) => {
+        state.config.fontSize = v;
+        if (commit) void saveDanmakuConfig(false);
+        else engine.setConfig(state.config);
+      },
+    });
+
+    const speedSlider = makeSliderField({
+      label: tr("field.speed"),
+      min: 0.5,
+      max: 2.0,
+      step: 0.1,
+      value: state.config.speed,
+      formatValue: (v) => `${Number(v).toFixed(1)}x`,
+      onUpdate: (v, commit) => {
+        state.config.speed = v;
+        if (commit) void saveDanmakuConfig(false);
+        else engine.setConfig(state.config);
+      },
+    });
+
+    const densitySlider = makeSliderField({
+      label: tr("field.density"),
+      min: 10,
+      max: 180,
+      step: 10,
+      value: state.config.maxDensity,
+      formatValue: (v) => String(v),
+      onUpdate: (v, commit) => {
+        state.config.maxDensity = v;
+        if (commit) void saveDanmakuConfig(false);
+        else engine.setConfig(state.config);
+      },
+    });
+
+    const slidersContainer = isDialog
+      ? el("div", { className: "od-grid-2" }, [
+          opacitySlider,
+          fontSlider,
+          speedSlider,
+          densitySlider,
+        ])
+      : el("div", { className: "od-section" }, [
+          opacitySlider,
+          fontSlider,
+          speedSlider,
+          densitySlider,
+        ]);
+
+    const manualRow = el("div", { className: "od-row" }, [
+      cidInput,
+      el("button", {
+        type: "button",
+        className: "od-btn",
+        textContent: tr("btn.fetchDanmaku"),
+        onClick: () => {
+          void loadBilibiliDanmakuByCid(state.cidInput);
+        },
+      }),
+      fileInput,
+      el("button", {
+        type: "button",
+        className: "od-btn",
+        textContent: tr("btn.loadXml"),
+        onClick: () => fileInput.click(),
+      }),
+      state.danmakuCount > 0
+        ? el("button", {
+            type: "button",
+            className: "od-btn od-btn-ghost",
+            textContent: tr("btn.clearDanmaku"),
+            onClick: () => {
+              engine.setItems([]);
+              state.danmakuCount = 0;
+              if (renderer) renderer.clearCanvas();
+              syncToolbarBadge();
+              notifyUI();
+            },
+          })
+        : null,
+    ]);
+
+    const areaField = el("div", { className: "od-field" }, [
+      el("span", { className: "od-label", textContent: tr("field.area") }),
+      areaSeg,
+    ]);
+
+    const blocklistField = el("label", { className: "od-field" }, [
+      el("span", { className: "od-label", textContent: tr("field.blocklist") }),
+      el("textarea", {
+        className: "od-textarea",
+        placeholder: tr("field.blocklistPlaceholder"),
+        value: state.config.blocklistText,
+        onChange: (e) => {
+          state.config.blocklistText = e.target.value;
+          void saveDanmakuConfig(false);
+        },
+      }),
+    ]);
+
+    return [slidersContainer, areaField, manualRow, blocklistField];
   }
 
-  function renderInspector(container) {
-    const root = el("div", { className: "od-root", "data-surface": "inspector" });
+  function renderInspector(container, surface = "inspector", theme = "dark") {
+    const isDialog = surface === "dialog";
+    const root = el("div", {
+      className: "od-root",
+      "data-surface": isDialog ? "dialog" : "inspector",
+      "data-theme": theme || "dark",
+    });
 
-    // 1. Online Stream Resolver
+    // 1. Stream Launcher Card (Hero Focal Point)
     const urlInput = el("input", {
+      id: "od-stream-url-input",
       type: "text",
-      className: "od-input od-input-mono",
+      className: isDialog ? "od-input od-input-hero od-input-mono" : "od-input od-input-mono",
       placeholder: tr("field.urlPlaceholder"),
       value: state.inputUrl,
       onInput: (e) => {
@@ -817,25 +1303,51 @@ export function activate(ctx) {
       }
     });
 
-    const streamSection = el("div", { className: "od-section" }, [
-      el("h4", { className: "od-title", textContent: tr("section.stream") }),
-      el("label", { className: "od-field" }, [
-        el("span", { className: "od-label", textContent: tr("field.url") }),
-        urlInput,
-      ]),
-      el("button", {
+    const resolveBtn = el(
+      "button",
+      {
         type: "button",
-        className: "od-btn od-btn-primary",
+        className: isDialog
+          ? "od-btn od-btn-primary od-btn-hero"
+          : "od-btn od-btn-primary",
         disabled: state.resolving ? "disabled" : null,
-        textContent: state.resolving ? tr("btn.resolving") : tr("btn.resolve"),
         onClick: () => {
           void resolveAndPlay();
         },
-      }),
+      },
+      [
+        !state.resolving ? el("span", { innerHTML: PLAY_SVG }) : null,
+        el("span", {
+          textContent: state.resolving ? tr("btn.resolving") : tr("btn.resolve"),
+        }),
+      ],
+    );
+
+    const streamCard = el("div", { className: "od-card" }, [
+      !isDialog
+        ? el("h4", { className: "od-title", textContent: tr("section.stream") })
+        : null,
+      el("div", { className: "od-field" }, [
+        el("label", {
+          for: "od-stream-url-input",
+          className: "od-label",
+          textContent: tr("field.url"),
+        }),
+        isDialog
+          ? el("div", { className: "od-row" }, [urlInput, resolveBtn])
+          : urlInput,
+      ]),
+      !isDialog ? resolveBtn : null,
+      isDialog
+        ? el("div", {
+            className: "od-muted",
+            textContent: tr("hint.supportedSources"),
+          })
+        : null,
     ]);
 
     if (state.resolved && state.resolved.tiers.length > 0) {
-      streamSection.appendChild(
+      streamCard.appendChild(
         el("div", { className: "od-muted", textContent: state.resolved.title }),
       );
       const tierWrap = el("div", { className: "od-tiers" });
@@ -865,57 +1377,14 @@ export function activate(ctx) {
           }),
         );
       }
-      streamSection.appendChild(tierWrap);
+      streamCard.appendChild(tierWrap);
     }
-    root.appendChild(streamSection);
+    root.appendChild(streamCard);
 
-    // 2. Danmaku Overlay Controls
-    const fileInput = el("input", {
-      type: "file",
-      accept: ".xml,text/xml,application/xml",
-      style: "display:none",
-    });
-    fileInput.addEventListener("change", (e) => {
-      const file = e.target.files && e.target.files[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result === "string") {
-          loadDanmakuXmlText(reader.result);
-        }
-      };
-      reader.readAsText(file);
-    });
-
-    const cidInput = el("input", {
-      type: "text",
-      className: "od-input od-input-mono",
-      placeholder: "123456789",
-      value: state.cidInput,
-      onInput: (e) => {
-        state.cidInput = e.target.value;
-      },
-    });
-
-    const areaSeg = el("div", { className: "od-seg" });
-    for (const ratio of AREA_OPTIONS) {
-      areaSeg.appendChild(
-        el("button", {
-          type: "button",
-          className: "od-seg-btn",
-          "data-active": Math.abs(state.config.areaRatio - ratio) < 0.01 ? "true" : "false",
-          textContent: `${Math.round(ratio * 100)}%`,
-          onClick: () => {
-            state.config.areaRatio = ratio;
-            void saveDanmakuConfig();
-          },
-        }),
-      );
-    }
-
-    const danmakuSection = el("div", { className: "od-section" }, [
-      el("div", { className: "od-head" }, [
-        el("h4", { className: "od-title", textContent: tr("section.danmaku") }),
+    // 2. Danmaku Card (Compact + Collapsible on Launch Home, Always Expanded in Cinema Drawer)
+    const danmakuHeaderRow = el("label", { className: "od-switch-row" }, [
+      el("div", { className: "od-row" }, [
+        el("span", { className: "od-title", textContent: tr("section.danmaku") }),
         el("span", {
           className: "od-pill",
           textContent:
@@ -924,154 +1393,43 @@ export function activate(ctx) {
               : tr("status.noDanmaku"),
         }),
       ]),
-      el("label", { className: "od-check" }, [
-        el("input", {
-          type: "checkbox",
-          checked: state.config.enabled,
-          onChange: (e) => {
-            state.config.enabled = Boolean(e.target.checked);
-            void saveDanmakuConfig();
-          },
-        }),
-        el("span", { textContent: tr("field.enabled") }),
-      ]),
-      el("div", { className: "od-row" }, [
-        cidInput,
-        el("button", {
-          type: "button",
-          className: "od-btn",
-          textContent: tr("btn.fetchDanmaku"),
-          onClick: () => {
-            void loadBilibiliDanmakuByCid(state.cidInput);
-          },
-        }),
-      ]),
-      el("div", { className: "od-row" }, [
-        fileInput,
-        el("button", {
-          type: "button",
-          className: "od-btn",
-          textContent: tr("btn.loadXml"),
-          onClick: () => fileInput.click(),
-        }),
-        el("button", {
-          type: "button",
-          className: "od-btn",
-          textContent: tr("btn.clearDanmaku"),
-          onClick: () => {
-            engine.setItems([]);
-            state.danmakuCount = 0;
-            if (renderer) renderer.clearCanvas();
-            syncToolbarBadge();
-            notifyUI();
-          },
-        }),
-      ]),
-      el("label", { className: "od-field" }, [
-        el("div", { className: "od-row-between" }, [
-          el("span", { className: "od-label", textContent: tr("field.opacity") }),
-          el("span", {
-            className: "od-tnum",
-            textContent: `${Math.round(state.config.opacity * 100)}%`,
-          }),
-        ]),
-        el("input", {
-          type: "range",
-          className: "od-slider",
-          min: "0.15",
-          max: "1",
-          step: "0.05",
-          value: String(state.config.opacity),
-          onChange: (e) => {
-            state.config.opacity = Number(e.target.value);
-            void saveDanmakuConfig();
-          },
-        }),
-      ]),
-      el("label", { className: "od-field" }, [
-        el("div", { className: "od-row-between" }, [
-          el("span", { className: "od-label", textContent: tr("field.fontSize") }),
-          el("span", {
-            className: "od-tnum",
-            textContent: `${state.config.fontSize}px`,
-          }),
-        ]),
-        el("input", {
-          type: "range",
-          className: "od-slider",
-          min: "14",
-          max: "40",
-          step: "1",
-          value: String(state.config.fontSize),
-          onChange: (e) => {
-            state.config.fontSize = Number(e.target.value);
-            void saveDanmakuConfig();
-          },
-        }),
-      ]),
-      el("label", { className: "od-field" }, [
-        el("div", { className: "od-row-between" }, [
-          el("span", { className: "od-label", textContent: tr("field.speed") }),
-          el("span", {
-            className: "od-tnum",
-            textContent: `${Number(state.config.speed).toFixed(1)}x`,
-          }),
-        ]),
-        el("input", {
-          type: "range",
-          className: "od-slider",
-          min: "0.5",
-          max: "2.0",
-          step: "0.1",
-          value: String(state.config.speed),
-          onChange: (e) => {
-            state.config.speed = Number(e.target.value);
-            void saveDanmakuConfig();
-          },
-        }),
-      ]),
-      el("div", { className: "od-field" }, [
-        el("span", { className: "od-label", textContent: tr("field.area") }),
-        areaSeg,
-      ]),
-      el("label", { className: "od-field" }, [
-        el("div", { className: "od-row-between" }, [
-          el("span", { className: "od-label", textContent: tr("field.density") }),
-          el("span", {
-            className: "od-tnum",
-            textContent: String(state.config.maxDensity),
-          }),
-        ]),
-        el("input", {
-          type: "range",
-          className: "od-slider",
-          min: "10",
-          max: "180",
-          step: "10",
-          value: String(state.config.maxDensity),
-          onChange: (e) => {
-            state.config.maxDensity = Number(e.target.value);
-            void saveDanmakuConfig();
-          },
-        }),
-      ]),
-      el("label", { className: "od-field" }, [
-        el("span", { className: "od-label", textContent: tr("field.blocklist") }),
-        el("textarea", {
-          className: "od-textarea",
-          placeholder: tr("field.blocklistPlaceholder"),
-          value: state.config.blocklistText,
-          onChange: (e) => {
-            state.config.blocklistText = e.target.value;
-            void saveDanmakuConfig();
-          },
-        }),
-      ]),
+      el("input", {
+        type: "checkbox",
+        role: "switch",
+        className: "od-switch",
+        "aria-label": tr("field.enabled"),
+        checked: state.config.enabled,
+        onChange: (e) => {
+          state.config.enabled = Boolean(e.target.checked);
+          void saveDanmakuConfig(true);
+        },
+      }),
     ]);
-    root.appendChild(danmakuSection);
 
-    // 3. Bilibili QR Account section
-    root.appendChild(renderAuthSection());
+    const danmakuCard = el("div", { className: "od-card" }, [danmakuHeaderRow]);
+    const controls = renderDanmakuControls(isDialog);
+
+    if (isDialog) {
+      const disclosure = el("details", {
+        className: "od-disclosure",
+        open: state.dialogDanmakuExpanded ? "open" : null,
+      }, [
+        el("summary", { textContent: tr("section.danmakuAdvanced") }),
+        el("div", { className: "od-disclosure-body" }, controls),
+      ]);
+      disclosure.addEventListener("toggle", () => {
+        state.dialogDanmakuExpanded = Boolean(disclosure.open);
+      });
+      danmakuCard.appendChild(disclosure);
+    } else {
+      for (const node of controls) {
+        danmakuCard.appendChild(node);
+      }
+    }
+    root.appendChild(danmakuCard);
+
+    // 3. Bilibili Account Card
+    root.appendChild(renderAuthCard(true));
 
     container.textContent = "";
     container.appendChild(root);
@@ -1085,7 +1443,7 @@ export function activate(ctx) {
         "data-surface": "settings",
         "data-theme": theme || "dark",
       },
-      [renderAuthSection()],
+      [renderAuthCard(false)],
     );
     container.textContent = "";
     container.appendChild(root);
@@ -1109,6 +1467,20 @@ export function activate(ctx) {
             idle,
             eof,
           });
+        })
+      : null;
+
+  // Register URL resolver so clicking Bilibili/YouTube entries in Recent Playback, Open URL,
+  // or Watch Together room broadcasts automatically resolves optimal streams & fetches danmaku.
+  const unsubUrlResolver =
+    ctx.mpv && typeof ctx.mpv.registerUrlResolver === "function"
+      ? ctx.mpv.registerUrlResolver(async (url, opts) => {
+          const check = validateStreamUrl(url);
+          if (!check.ok || (check.kind !== "bilibili" && check.kind !== "youtube")) {
+            return false;
+          }
+          await resolveAndPlay({ urlOverride: check.url, startTime: opts && opts.startTime });
+          return true;
         })
       : null;
 
@@ -1176,7 +1548,12 @@ export function activate(ctx) {
     mount(container, api) {
       let disposed = false;
       const paint = () => {
-        if (!disposed) renderInspector(container);
+        if (disposed) return;
+        const surface =
+          api && typeof api.getSurface === "function" ? api.getSurface() : "inspector";
+        const theme =
+          api && typeof api.getTheme === "function" ? api.getTheme() : ctx.theme;
+        renderInspector(container, surface, theme);
       };
       uiListeners.add(paint);
       const unsubUpdate =
@@ -1214,7 +1591,7 @@ export function activate(ctx) {
     order: 30,
     onClick() {
       state.config.enabled = !state.config.enabled;
-      void saveDanmakuConfig();
+      void saveDanmakuConfig(true);
       if (ctx.ui && ctx.ui.showToast) {
         ctx.ui.showToast(
           state.config.enabled ? tr("toolbar.on") : tr("toolbar.off"),
@@ -1265,6 +1642,7 @@ export function activate(ctx) {
     stopQrPolling();
     uiListeners.clear();
     if (typeof unsubTelemetry === "function") unsubTelemetry();
+    if (typeof unsubUrlResolver === "function") unsubUrlResolver();
     if (typeof unsubLocale === "function") unsubLocale();
     if (resizeObserver) {
       resizeObserver.disconnect();

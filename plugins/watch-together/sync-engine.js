@@ -18,6 +18,152 @@ export const VALID_REACTIONS = Object.freeze([
   "heart",
 ]);
 
+export const LEGACY_REACTION_TO_EMOJI = Object.freeze({
+  moon: "\u{1F319}",
+  spark: "\u{2728}",
+  laugh: "\u{1F602}",
+  wow: "\u{1F62E}",
+  heart: "\u{2764}\u{FE0F}",
+});
+
+export const QUICK_REACTION_EMOJIS = Object.freeze([
+  "\u{1F602}",
+  "\u{2764}\u{FE0F}",
+  "\u{1F525}",
+  "\u{1F62E}",
+  "\u{1F44F}",
+]);
+
+export const EMOJI_GROUPS = Object.freeze([
+  {
+    id: "popular",
+    labelKey: "emoji.group.popular",
+    items: Object.freeze([
+      "\u{1F602}",
+      "\u{2764}\u{FE0F}",
+      "\u{1F525}",
+      "\u{1F44D}",
+      "\u{1F44F}",
+      "\u{1F62E}",
+      "\u{1F62D}",
+      "\u{2728}",
+      "\u{1F319}",
+      "\u{1F389}",
+      "\u{1F92F}",
+      "\u{1F60E}",
+    ]),
+  },
+  {
+    id: "faces",
+    labelKey: "emoji.group.faces",
+    items: Object.freeze([
+      "\u{1F604}",
+      "\u{1F979}",
+      "\u{1F923}",
+      "\u{1F60D}",
+      "\u{1F914}",
+      "\u{1FAE3}",
+      "\u{1FAE0}",
+      "\u{1F631}",
+      "\u{1F624}",
+      "\u{1F973}",
+      "\u{1F634}",
+      "\u{1F921}",
+    ]),
+  },
+  {
+    id: "cinema",
+    labelKey: "emoji.group.cinema",
+    items: Object.freeze([
+      "\u{1F3AC}",
+      "\u{1F37F}",
+      "\u{1F3B5}",
+      "\u{1F4AF}",
+      "\u{26A1}",
+      "\u{1FAF6}",
+      "\u{1F64F}",
+      "\u{1F440}",
+      "\u{1F480}",
+      "\u{1F680}",
+      "\u{1F31F}",
+      "\u{1F4AB}",
+    ]),
+  },
+]);
+
+export function normalizeReactionEmoji(raw) {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const chars = Array.from(trimmed);
+  if (chars.length === 0 || chars.length > 16) return null;
+  for (const ch of chars) {
+    const code = ch.codePointAt(0);
+    if (code === undefined || code <= 0x20 || (code >= 0x7f && code <= 0x9f)) {
+      return null;
+    }
+    if (/\s/.test(ch)) return null;
+  }
+  if (VALID_REACTIONS.includes(trimmed)) {
+    return trimmed;
+  }
+  // Require at least one non-ASCII symbol so plain ASCII words are rejected.
+  if (!/[^\x00-\x7F]/.test(trimmed)) {
+    return null;
+  }
+  return trimmed;
+}
+
+export function displayReactionEmoji(raw) {
+  const clean = typeof raw === "string" ? raw.trim() : "";
+  if (clean in LEGACY_REACTION_TO_EMOJI) {
+    return LEGACY_REACTION_TO_EMOJI[clean];
+  }
+  return clean || LEGACY_REACTION_TO_EMOJI.spark;
+}
+
+export function normalizeOnlineShareUrl(raw) {
+  if (typeof raw !== "string") return { ok: false, reason: "empty" };
+  const trimmed = raw.trim();
+  if (!trimmed) return { ok: false, reason: "empty" };
+  if (/^BV[0-9A-Za-z]{8,14}$/i.test(trimmed)) {
+    return {
+      ok: true,
+      url: `https://www.bilibili.com/video/${trimmed}`,
+      kind: "bilibili",
+    };
+  }
+  if (trimmed.length > 2048 || /[\x00-\x1F\x7F]/.test(trimmed)) {
+    return { ok: false, reason: "syntax" };
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return { ok: false, reason: "protocol" };
+    }
+    const host = parsed.hostname.toLowerCase();
+    const kind =
+      host === "b23.tv" || host.endsWith(".bilibili.com") || host === "bilibili.com"
+        ? "bilibili"
+        : host === "youtu.be" || host.endsWith(".youtube.com") || host === "youtube.com"
+          ? "youtube"
+          : "online";
+    return { ok: true, url: parsed.toString(), kind };
+  } catch {
+    return { ok: false, reason: "syntax" };
+  }
+}
+
+export function isLocalHttpShareUrl(url) {
+  if (typeof url !== "string" || !url) return false;
+  try {
+    const parsed = new URL(url);
+    return parsed.pathname.includes("/stream/") && parsed.searchParams.has("token");
+  } catch {
+    return false;
+  }
+}
+
 const ROOM_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 export function generateRoomCode(length = 6, rng = Math.random) {
@@ -442,12 +588,13 @@ export function encodeChat(text) {
 }
 
 export function encodeReaction(emoji) {
-  if (!VALID_REACTIONS.includes(emoji)) {
+  const valid = normalizeReactionEmoji(emoji);
+  if (!valid) {
     return null;
   }
   return JSON.stringify({
     type: "reaction",
-    emoji,
+    emoji: valid,
   });
 }
 

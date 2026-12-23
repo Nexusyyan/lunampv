@@ -1085,15 +1085,14 @@ export function PlaybackStage({
                       drawerOpen &&
                       (activeDrawerTab === slot.pluginId ||
                         activePluginDrawerSlot?.pluginId === slot.pluginId);
-                    const isSlotActive =
-                      slot.active !== undefined ? Boolean(slot.active) : isDrawerSelected;
+                    const isSlotActive = Boolean(slot.active) || isDrawerSelected;
                     return (
                       <Button
                         key={slot.id}
                         variant="cinema"
                         size="icon"
                         active={isSlotActive}
-                        aria-pressed={slot.active !== undefined ? Boolean(slot.active) : undefined}
+                        aria-pressed={slot.active !== undefined ? Boolean(slot.active) : isDrawerSelected}
                         onClick={() => {
                           if (slot.onClick) {
                             void slot.onClick();
@@ -1101,8 +1100,13 @@ export function PlaybackStage({
                             const matching = inspectorSlots.find(
                               (s) => s.pluginId === slot.pluginId
                             );
-                            onSetDrawerTab(matching ? matching.id : slot.pluginId);
-                            onSetDrawerOpen(true);
+                            const targetTab = matching ? matching.id : slot.pluginId;
+                            if (drawerOpen && activeDrawerTab === targetTab) {
+                              onSetDrawerOpen(false);
+                            } else {
+                              onSetDrawerTab(targetTab);
+                              onSetDrawerOpen(true);
+                            }
                           }
                         }}
                         aria-label={label}
@@ -1512,6 +1516,7 @@ export function PlaybackStage({
                   slot={activePluginDrawerSlot}
                   locale={locale}
                   theme="dark"
+                  surface="cinema"
                   onBadgeChange={onSlotBadgeChange}
                 />
               </div>
