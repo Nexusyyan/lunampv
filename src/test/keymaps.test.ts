@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getKeymapBindings, matchKeymapAction } from "../lib/keymaps";
+import { formatDisplayKey, getKeymapBindings, matchKeymapAction } from "../lib/keymaps";
 
 describe("dual keymap engine", () => {
   it("matches modern IINA preset shortcuts", () => {
@@ -51,5 +51,15 @@ describe("dual keymap engine", () => {
   it("exposes structured cheatsheet bindings for both presets", () => {
     expect(getKeymapBindings("iina").length).toBeGreaterThanOrEqual(18);
     expect(getKeymapBindings("potplayer").length).toBeGreaterThanOrEqual(18);
+  });
+
+  it("formats macOS key symbols and normalizes Windows modifiers", () => {
+    expect(formatDisplayKey("Space", "macos")).toBe("\u2423");
+    expect(formatDisplayKey("Shift + Left", "macos")).toBe("\u21e7 \u2190");
+    expect(formatDisplayKey("Cmd/Ctrl + O", "macos")).toBe("\u2318 O");
+    expect(formatDisplayKey("Cmd/Ctrl + ,", "macos")).toBe("\u2318 ,");
+    expect(formatDisplayKey("Alt + H", "macos")).toBe("\u2325 H");
+    expect(formatDisplayKey("Cmd/Ctrl + O", "windows")).toBe("Ctrl + O");
+    expect(formatDisplayKey("Space", "windows")).toBe("Space");
   });
 });

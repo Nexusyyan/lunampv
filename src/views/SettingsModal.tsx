@@ -1,29 +1,35 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CheckCircle2,
+  ChevronRight,
   Download,
   ExternalLink,
   FolderArchive,
+  Info,
   Keyboard,
   Monitor,
-  Palette,
   Puzzle,
   RefreshCw,
   Sliders,
   Trash2,
-  Volume2,
   X,
 } from "lucide-react";
 import { BrandLogo } from "../components/BrandLogo";
+import {
+  PluginSlotIcon,
+  PluginSlotMount,
+  resolvePluginDescription,
+  resolvePluginName,
+  resolveSlotLabel,
+} from "../components/PluginSlotHost";
 import { Button } from "../components/ui/Button";
 import { SegmentedControl } from "../components/ui/SegmentedControl";
 import { Switch } from "../components/ui/Switch";
-import { PluginSlotMount, resolveSlotLabel } from "../components/PluginSlotHost";
 import { cn } from "../lib/cn";
-import { formatBytes, formatSpeed } from "../lib/format";
+import { formatBytes } from "../lib/format";
 import { useI18n } from "../lib/i18n";
 import { ipc } from "../lib/ipc";
-import { getKeymapBindings } from "../lib/keymaps";
+import { formatDisplayKey, getKeymapBindings } from "../lib/keymaps";
 import { useTheme } from "../lib/theme";
 import type {
   AppSettings,
@@ -42,14 +48,10 @@ import type {
 } from "../types/ipc";
 import type { RegisteredPluginSlot } from "../types/plugin";
 
-export type SettingsTabId =
-  | "general"
-  | "video"
-  | "audio"
-  | "keymaps"
-  | "appearance"
-  | "plugins"
-  | "about";
+export type CoreSettingsTabId = "general" | "playback" | "keymaps" | "plugins" | "about";
+export type SettingsTabId = CoreSettingsTabId | `plugin:${string}`;
+
+const NATIVE_ZH_LABEL = "\u7b80\u4f53\u4e2d\u6587";
 
 interface SettingsModalProps {
   open: boolean;
@@ -101,6 +103,16 @@ export function SettingsModal({
     setActiveTab(initialTab);
   }, [initialTab, open]);
 
+  // Automatically fall back to "plugins" if the currently viewed plugin settings-tab unmounts
+  useEffect(() => {
+    if (!activeTab.startsWith("plugin:")) return;
+    const slotId = activeTab.slice("plugin:".length);
+    const exists = settingsSlots.some((slot) => slot.id === slotId);
+    if (!exists) {
+      setActiveTab("plugins");
+    }
+  }, [activeTab, settingsSlots]);
+
   useEffect(() => {
     setCustomOptionsText(settings.custom_mpv_options.join("\n"));
     setScreenshotDirText(settings.screenshot_dir ?? "");
@@ -118,7 +130,6 @@ export function SettingsModal({
         } else {
           dialog.setAttribute("open", "true");
         }
-        // Keep focus inside the modal container instead of highlighting the close button on first paint
         dialog.focus({ preventScroll: true });
       }
     } else if (dialog.open) {
@@ -183,7 +194,7 @@ export function SettingsModal({
     setCheckingUpdate(true);
     setUpdateProgress(null);
     try {
-      const result = await ipc.updaterCheck(settings.update_proxy_enabled);
+      const result = await ipc.updaterCheck();
       setUpdateCheck(result);
     } catch (err) {
       onShowToast(err instanceof Error ? err.message : String(err), "danger");
@@ -195,7 +206,7 @@ export function SettingsModal({
   const handleApplyUpdate = async () => {
     setApplyingUpdate(true);
     try {
-      const res = await ipc.updaterDownloadAndApply(settings.update_proxy_enabled);
+      const res = await ipc.updaterDownloadAndApply();
       if (res.success) {
         onShowToast(t("settings.about.updating"), "success");
       } else if (res.error) {
@@ -208,15 +219,79 @@ export function SettingsModal({
     }
   };
 
-  const tabs: { id: SettingsTabId; label: string; icon: typeof Sliders }[] = [
+  const coreTabs: { id: CoreSettingsTabId; label: string; icon: typeof Sliders }[] = [
     { id: "general", label: t("settings.tab.general"), icon: Sliders },
-    { id: "video", label: t("settings.tab.video"), icon: Monitor },
-    { id: "audio", label: t("settings.tab.audio"), icon: Volume2 },
+    { id: "playback", label: t("settings.tab.playback"), icon: Monitor },
     { id: "keymaps", label: t("settings.tab.keymaps"), icon: Keyboard },
-    { id: "appearance", label: t("settings.tab.appearance"), icon: Palette },
     { id: "plugins", label: t("settings.tab.plugins"), icon: Puzzle },
-    { id: "about", label: t("settings.tab.about"), icon: RefreshCw },
+    { id: "about", label: t("settings.tab.about"), icon: Info },
   ];
+
+  // Platform-filtered hardware decode, GPU backend, and glass options
+  const hwdecOptions = useMemo(() => {
+    const opts: { value: string; label: string }[] = [
+      { value: "auto-copy", label: t("settings.video.hwdecAutoCopy") },
+    ];
+    if (platform.os === "macos") {
+      opts.push({ value: "videotoolbox-copy", label: "VideoToolbox" });
+    } else if (platform.os === "windows") {
+      opts.push({ value: "d3d11va-copy", label: "D3D11VA" });
+    }
+    opts.push({ value: "no", label: t("common.off") });
+    return opts;
+  }, [platform.os, t]);
+
+  const gpuApiOptions = useMemo(() => {
+    const opts: { value: string; label: string }[] = [
+      { value: "auto", label: t("common.auto") },
+      { value: "vulkan", label: "Vulkan" },
+    ];
+    if (platform.os === "windows") {
+      opts.push({ value: "d3d11", label: "D3D11" });
+    }
+    return opts;
+  }, [platform.os, t]);
+
+  const glassModeOptions = useMemo(() => {
+    const opts: { value: GlassMode; label: string }[] = [
+      { value: "css", label: t("settings.video.glassCss") },
+    ];
+    if (platform.os === "macos") {
+      opts.push({ value: "native", label: t("settings.video.glassNative") });
+    }
+    opts.push({ value: "opaque", label: t("settings.video.glassOpaque") });
+    return opts;
+  }, [platform.os, t]);
+
+  const sortedPlugins = useMemo(() => {
+    return [...plugins].sort((a, b) => {
+      const nameA = resolvePluginName(a, locale);
+      const nameB = resolvePluginName(b, locale);
+      return nameA.localeCompare(nameB, locale);
+    });
+  }, [plugins, locale]);
+
+  const sortedSettingsSlots = useMemo(() => {
+    const rankByPluginId = new Map<string, number>();
+    sortedPlugins.forEach((p, idx) => rankByPluginId.set(p.id, idx));
+    return [...settingsSlots].sort((a, b) => {
+      const rankA = rankByPluginId.get(a.pluginId) ?? Number.MAX_SAFE_INTEGER;
+      const rankB = rankByPluginId.get(b.pluginId) ?? Number.MAX_SAFE_INTEGER;
+      if (rankA !== rankB) return rankA - rankB;
+      return resolveSlotLabel(a).localeCompare(resolveSlotLabel(b), locale);
+    });
+  }, [settingsSlots, sortedPlugins, locale]);
+
+  const activePluginSlot = useMemo(() => {
+    if (!activeTab.startsWith("plugin:")) return null;
+    const slotId = activeTab.slice("plugin:".length);
+    return sortedSettingsSlots.find((slot) => slot.id === slotId) ?? null;
+  }, [activeTab, sortedSettingsSlots]);
+
+  const activePluginRecord = useMemo(() => {
+    if (!activePluginSlot) return null;
+    return plugins.find((p) => p.id === activePluginSlot.pluginId) ?? null;
+  }, [activePluginSlot, plugins]);
 
   const keymapBindings = getKeymapBindings(settings.keymap_preset);
 
@@ -228,26 +303,26 @@ export function SettingsModal({
       {...({ closedby: "any" } as Record<string, string>)}
       className="luna-dialog"
     >
-      {/* Modal Header */}
-      <header className="h-[52px] shrink-0 px-5 flex items-center justify-between border-b border-[var(--luna-border)]">
+      {/* Compact Modal Header */}
+      <header className="h-[48px] shrink-0 px-4 flex items-center justify-between border-b border-[var(--luna-border)]">
         <h1
           id="luna-settings-title"
-          className="m-0 text-[16px] font-semibold tracking-[-0.01em] text-[var(--luna-text-primary)]"
+          className="m-0 text-[15px] font-semibold tracking-[-0.01em] text-[var(--luna-text-primary)]"
         >
           {t("settings.title")}
         </h1>
         <Button variant="ghost" size="icon" onClick={onClose} aria-label={t("common.close")}>
-          <X size={16} strokeWidth={1.75} />
+          <X size={15} strokeWidth={1.75} />
         </Button>
       </header>
 
-      {/* Body: Sidebar Nav + Content */}
+      {/* Body: Compact Sidebar Nav + Grouped Content Pane */}
       <div className="flex-1 min-h-0 flex">
         <nav
           aria-label={t("settings.title")}
-          className="w-[196px] shrink-0 p-3 border-r border-[var(--luna-border)] bg-[var(--luna-surface-subtle)] flex flex-col gap-1 overflow-y-auto luna-scroll"
+          className="w-[184px] shrink-0 p-2.5 border-r border-[var(--luna-border)] bg-[var(--luna-surface-subtle)] flex flex-col gap-0.5 overflow-y-auto luna-scroll"
         >
-          {tabs.map((tab) => {
+          {coreTabs.map((tab) => {
             const Icon = tab.icon;
             const selected = activeTab === tab.id;
             return (
@@ -256,7 +331,7 @@ export function SettingsModal({
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
                 className={cn(
-                  "w-full flex items-center gap-2.5 px-3 py-2 rounded-[var(--radius-sm)] text-[13px] font-medium cursor-pointer border-0 text-left",
+                  "w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-[var(--radius-sm)] text-[13px] font-medium cursor-pointer border-0 text-left",
                   selected
                     ? "bg-[var(--luna-surface)] text-[var(--luna-text-primary)] shadow-[0_1px_2px_rgba(0,0,0,0.06)]"
                     : "bg-transparent text-[var(--luna-text-secondary)] hover:bg-[var(--luna-surface-hover)] hover:text-[var(--luna-text-primary)]"
@@ -265,268 +340,281 @@ export function SettingsModal({
                 <Icon
                   size={15}
                   strokeWidth={1.75}
-                  className={selected ? "text-[var(--luna-accent)]" : "text-[var(--luna-text-muted)]"}
+                  className={
+                    selected ? "text-[var(--luna-accent)]" : "text-[var(--luna-text-muted)]"
+                  }
                 />
                 <span className="truncate">{tab.label}</span>
               </button>
             );
           })}
+
+          {/* Dynamic Plugin Settings Sidebar Group (strictly driven by active settings-tab slots) */}
+          {sortedSettingsSlots.length > 0 && (
+            <div
+              data-testid="settings-plugin-sidebar-group"
+              className="mt-2.5 pt-2.5 border-t border-[var(--luna-border)] flex flex-col gap-0.5"
+            >
+              <div className="px-2.5 pb-1 text-[11px] font-medium text-[var(--luna-text-muted)]">
+                {t("settings.plugins.sidebarGroup")}
+              </div>
+              {sortedSettingsSlots.map((slot) => {
+                const tabId: SettingsTabId = `plugin:${slot.id}`;
+                const selected = activeTab === tabId;
+                const owner = plugins.find((p) => p.id === slot.pluginId);
+                const label = owner ? resolvePluginName(owner, locale) : resolveSlotLabel(slot);
+                return (
+                  <button
+                    key={slot.id}
+                    type="button"
+                    data-testid={`settings-sidebar-plugin-${slot.pluginId}`}
+                    onClick={() => setActiveTab(tabId)}
+                    className={cn(
+                      "w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-[var(--radius-sm)] text-[13px] font-medium cursor-pointer border-0 text-left",
+                      selected
+                        ? "bg-[var(--luna-surface)] text-[var(--luna-text-primary)] shadow-[0_1px_2px_rgba(0,0,0,0.06)]"
+                        : "bg-transparent text-[var(--luna-text-secondary)] hover:bg-[var(--luna-surface-hover)] hover:text-[var(--luna-text-primary)]"
+                    )}
+                  >
+                    <span
+                      className={
+                        selected ? "text-[var(--luna-accent)]" : "text-[var(--luna-text-muted)]"
+                      }
+                    >
+                      <PluginSlotIcon name={slot.icon} size={15} />
+                    </span>
+                    <span className="truncate">{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </nav>
 
-        <div className="flex-1 min-w-0 p-6 overflow-y-auto luna-scroll flex flex-col gap-6">
+        <div className="flex-1 min-w-0 p-5 overflow-y-auto luna-scroll flex flex-col gap-4">
           {/* GENERAL */}
           {activeTab === "general" && (
-            <div className="flex flex-col gap-5">
-              <SettingRow
-                title={t("settings.general.language")}
-                description={t("settings.general.languageDesc")}
-              >
-                <SegmentedControl<LocalePreference>
-                  ariaLabel={t("settings.general.language")}
-                  value={settings.locale}
-                  options={[
-                    { value: "auto", label: t("settings.general.localeAuto") },
-                    { value: "en", label: t("settings.general.localeEn") },
-                    { value: "zh-CN", label: t("settings.general.localeZh") },
-                  ]}
-                  onChange={(val) => {
-                    setLocalePref(val);
-                    onUpdateSettings({ locale: val });
-                  }}
-                />
-              </SettingRow>
+            <div className="flex flex-col gap-4">
+              <SettingsGroup>
+                <SettingRow title={t("settings.general.language")}>
+                  <SegmentedControl<LocalePreference>
+                    ariaLabel={t("settings.general.language")}
+                    value={settings.locale}
+                    options={[
+                      { value: "auto", label: t("settings.general.localeAuto") },
+                      { value: "en", label: t("settings.general.localeEn") },
+                      { value: "zh-CN", label: NATIVE_ZH_LABEL },
+                    ]}
+                    onChange={(val) => {
+                      setLocalePref(val);
+                      onUpdateSettings({ locale: val });
+                    }}
+                  />
+                </SettingRow>
 
-              <SettingRow
-                title={t("settings.general.watchLater")}
-                description={t("settings.general.watchLaterDesc")}
-              >
-                <Switch
-                  ariaLabel={t("settings.general.watchLater")}
-                  checked={settings.watch_later_enabled}
-                  onChange={(checked) => onUpdateSettings({ watch_later_enabled: checked })}
-                />
-              </SettingRow>
+                <SettingRow title={t("settings.appearance.theme")}>
+                  <SegmentedControl<ThemePreference>
+                    ariaLabel={t("settings.appearance.theme")}
+                    value={settings.theme}
+                    options={[
+                      { value: "system", label: t("settings.appearance.system") },
+                      { value: "light", label: t("settings.appearance.light") },
+                      { value: "dark", label: t("settings.appearance.dark") },
+                    ]}
+                    onChange={(val) => {
+                      setThemePref(val);
+                      onUpdateSettings({ theme: val });
+                    }}
+                  />
+                </SettingRow>
+              </SettingsGroup>
 
-              <SettingRow
-                title={t("settings.general.trayClick")}
-                description={t("settings.general.trayClickDesc")}
-              >
-                <SegmentedControl<TrayClickAction>
-                  ariaLabel={t("settings.general.trayClick")}
-                  value={settings.tray_click_action}
-                  options={[
-                    { value: "popover", label: t("settings.general.trayPopover") },
-                    { value: "window", label: t("settings.general.trayWindow") },
-                  ]}
-                  onChange={(val) => onUpdateSettings({ tray_click_action: val })}
-                />
-              </SettingRow>
+              <SettingsGroup>
+                <SettingRow title={t("settings.general.watchLater")}>
+                  <Switch
+                    ariaLabel={t("settings.general.watchLater")}
+                    checked={settings.watch_later_enabled}
+                    onChange={(checked) => onUpdateSettings({ watch_later_enabled: checked })}
+                  />
+                </SettingRow>
 
-              <SettingRow
-                title={t("settings.general.autoHide")}
-                description={t("settings.general.autoHideDesc")}
-              >
-                <SegmentedControl<string>
-                  ariaLabel={t("settings.general.autoHide")}
-                  value={String(settings.auto_hide_ms)}
-                  options={[
-                    { value: "1200", label: "1.2s" },
-                    { value: "2400", label: "2.4s" },
-                    { value: "4000", label: "4.0s" },
-                    { value: "0", label: t("settings.general.autoHideNever") },
-                  ]}
-                  onChange={(val) => onUpdateSettings({ auto_hide_ms: Number(val) })}
-                />
-              </SettingRow>
+                <SettingRow title={t("settings.general.trayClick")}>
+                  <SegmentedControl<TrayClickAction>
+                    ariaLabel={t("settings.general.trayClick")}
+                    value={settings.tray_click_action}
+                    options={[
+                      { value: "popover", label: t("settings.general.trayPopover") },
+                      { value: "window", label: t("settings.general.trayWindow") },
+                    ]}
+                    onChange={(val) => onUpdateSettings({ tray_click_action: val })}
+                  />
+                </SettingRow>
+
+                <SettingRow title={t("settings.general.autoHide")}>
+                  <SegmentedControl<string>
+                    ariaLabel={t("settings.general.autoHide")}
+                    value={String(settings.auto_hide_ms)}
+                    options={[
+                      { value: "1200", label: "1.2s" },
+                      { value: "2400", label: "2.4s" },
+                      { value: "4000", label: "4.0s" },
+                      { value: "0", label: t("settings.general.autoHideNever") },
+                    ]}
+                    onChange={(val) => onUpdateSettings({ auto_hide_ms: Number(val) })}
+                  />
+                </SettingRow>
+              </SettingsGroup>
+
+              <SettingsGroup>
+                <div className="px-3.5 py-2.5 flex flex-col gap-2">
+                  <label
+                    htmlFor="luna-screenshot-dir"
+                    className="text-[13px] font-medium text-[var(--luna-text-primary)]"
+                  >
+                    {t("settings.general.screenshotDir")}
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      id="luna-screenshot-dir"
+                      type="text"
+                      value={screenshotDirText}
+                      onChange={(e) => setScreenshotDirText(e.target.value)}
+                      placeholder={t("settings.general.screenshotDirPlaceholder")}
+                      className="flex-1 h-8 px-2.5 rounded-[var(--radius-sm)] bg-[var(--luna-surface)] border border-[var(--luna-border)] text-[12.5px] text-[var(--luna-text-primary)]"
+                    />
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        onUpdateSettings({
+                          screenshot_dir: screenshotDirText.trim() || null,
+                        });
+                        onShowToast(t("common.saved"), "success");
+                      }}
+                    >
+                      {t("common.save")}
+                    </Button>
+                  </div>
+                </div>
+              </SettingsGroup>
             </div>
           )}
 
-          {/* VIDEO & RENDERING */}
-          {activeTab === "video" && (
-            <div className="flex flex-col gap-5">
-              <SettingRow
-                title={t("settings.video.hwdec")}
-                description={t("settings.video.hwdecDesc")}
-              >
-                <SegmentedControl<string>
-                  ariaLabel={t("settings.video.hwdec")}
-                  value={settings.hwdec}
-                  options={[
-                    { value: "auto-copy", label: "Auto Copy" },
-                    { value: "videotoolbox-copy", label: "VideoToolbox" },
-                    { value: "d3d11va-copy", label: "D3D11VA" },
-                    { value: "no", label: t("common.off") },
-                  ]}
-                  onChange={(val) => onUpdateSettings({ hwdec: val })}
-                />
-              </SettingRow>
-
-              <SettingRow
-                title={t("settings.video.gpuApi")}
-                description={t("settings.video.gpuApiDesc")}
-              >
-                <SegmentedControl<string>
-                  ariaLabel={t("settings.video.gpuApi")}
-                  value={settings.gpu_api}
-                  options={[
-                    { value: "auto", label: t("common.auto") },
-                    { value: "vulkan", label: "Vulkan" },
-                    { value: "d3d11", label: "D3D11" },
-                  ]}
-                  onChange={(val) => onUpdateSettings({ gpu_api: val })}
-                />
-              </SettingRow>
-
-              <SettingRow
-                title={t("settings.video.overlayMode")}
-                description={t("settings.video.overlayModeDesc")}
-              >
-                <SegmentedControl<OverlayMode>
-                  ariaLabel={t("settings.video.overlayMode")}
-                  value={settings.overlay_mode}
-                  options={[
-                    { value: "single", label: t("settings.video.overlaySingle") },
-                    { value: "owned", label: t("settings.video.overlayOwned") },
-                  ]}
-                  onChange={(val) => onUpdateSettings({ overlay_mode: val })}
-                />
-              </SettingRow>
-
-              <SettingRow
-                title={t("settings.video.glassMode")}
-                description={t("settings.video.glassModeDesc")}
-              >
-                <SegmentedControl<GlassMode>
-                  ariaLabel={t("settings.video.glassMode")}
-                  value={settings.glass_mode}
-                  options={[
-                    { value: "css", label: t("settings.video.glassCss") },
-                    { value: "native", label: t("settings.video.glassNative") },
-                    { value: "opaque", label: t("settings.video.glassOpaque") },
-                  ]}
-                  onChange={(val) => onUpdateSettings({ glass_mode: val })}
-                />
-              </SettingRow>
-
-              <div className="flex flex-col gap-2 pt-2 border-t border-[var(--luna-border)]">
-                <div className="text-[13.5px] font-medium text-[var(--luna-text-primary)]">
-                  {t("settings.video.customOptions")}
-                </div>
-                <div className="text-[12.5px] text-[var(--luna-text-muted)]">
-                  {t("settings.video.customOptionsDesc")}
-                </div>
-                <textarea
-                  rows={4}
-                  value={customOptionsText}
-                  onChange={(e) => setCustomOptionsText(e.target.value)}
-                  placeholder="deband=yes&#10;tone-mapping=bt.2446a"
-                  className="w-full p-2.5 rounded-[var(--radius-md)] bg-[var(--luna-surface-subtle)] border border-[var(--luna-border)] luna-telemetry text-[var(--luna-text-primary)] resize-y"
-                />
-                <div className="flex justify-end">
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => {
-                      const lines = customOptionsText
-                        .split("\n")
-                        .map((line) => line.trim())
-                        .filter(Boolean);
-                      onUpdateSettings({ custom_mpv_options: lines });
-                      onShowToast(t("common.save"), "success");
-                    }}
-                  >
-                    {t("common.apply")}
-                  </Button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* AUDIO & SUBTITLES */}
-          {activeTab === "audio" && (
-            <div className="flex flex-col gap-5">
-              <SettingRow title={t("settings.audio.defaultVolume")}>
-                <div className="flex items-center gap-3 w-[200px]">
-                  <input
-                    type="range"
-                    min={0}
-                    max={150}
-                    step={5}
-                    value={Math.round(settings.volume)}
-                    onChange={(e) => onUpdateSettings({ volume: Number(e.target.value) })}
-                    className="flex-1"
+          {/* PLAYBACK */}
+          {activeTab === "playback" && (
+            <div className="flex flex-col gap-4">
+              <SettingsGroup>
+                <SettingRow title={t("settings.video.hwdec")}>
+                  <SegmentedControl<string>
+                    ariaLabel={t("settings.video.hwdec")}
+                    value={
+                      hwdecOptions.some((o) => o.value === settings.hwdec)
+                        ? settings.hwdec
+                        : "auto-copy"
+                    }
+                    options={hwdecOptions}
+                    onChange={(val) => onUpdateSettings({ hwdec: val })}
                   />
-                  <span className="luna-telemetry w-10 text-right text-[var(--luna-text-primary)]">
-                    {Math.round(settings.volume)}%
-                  </span>
-                </div>
-              </SettingRow>
+                </SettingRow>
 
-              <SettingRow title={t("settings.audio.defaultSpeed")}>
-                <SegmentedControl<string>
-                  ariaLabel={t("settings.audio.defaultSpeed")}
-                  value={String(settings.speed)}
-                  options={[0.75, 1, 1.25, 1.5, 2].map((s) => ({
-                    value: String(s),
-                    label: formatSpeed(s),
-                  }))}
-                  onChange={(val) => onUpdateSettings({ speed: Number(val) })}
-                />
-              </SettingRow>
-
-              <div className="flex flex-col gap-2 pt-2 border-t border-[var(--luna-border)]">
-                <label
-                  htmlFor="luna-screenshot-dir"
-                  className="text-[13.5px] font-medium text-[var(--luna-text-primary)]"
-                >
-                  {t("settings.audio.screenshotDir")}
-                </label>
-                <div className="flex items-center gap-2">
-                  <input
-                    id="luna-screenshot-dir"
-                    type="text"
-                    value={screenshotDirText}
-                    onChange={(e) => setScreenshotDirText(e.target.value)}
-                    placeholder={t("settings.audio.screenshotDirPlaceholder")}
-                    className="flex-1 h-9 px-3 rounded-[var(--radius-md)] bg-[var(--luna-surface-subtle)] border border-[var(--luna-border)] text-[13px] text-[var(--luna-text-primary)]"
+                <SettingRow title={t("settings.video.gpuApi")}>
+                  <SegmentedControl<string>
+                    ariaLabel={t("settings.video.gpuApi")}
+                    value={
+                      gpuApiOptions.some((o) => o.value === settings.gpu_api)
+                        ? settings.gpu_api
+                        : "auto"
+                    }
+                    options={gpuApiOptions}
+                    onChange={(val) => onUpdateSettings({ gpu_api: val })}
                   />
-                  <Button
-                    variant="secondary"
-                    size="md"
-                    onClick={() => {
-                      onUpdateSettings({
-                        screenshot_dir: screenshotDirText.trim() || null,
-                      });
-                      onShowToast(t("common.save"), "success");
-                    }}
-                  >
-                    {t("common.save")}
-                  </Button>
+                </SettingRow>
+
+                {platform.os === "windows" && (
+                  <SettingRow title={t("settings.video.overlayMode")}>
+                    <SegmentedControl<OverlayMode>
+                      ariaLabel={t("settings.video.overlayMode")}
+                      value={settings.overlay_mode}
+                      options={[
+                        { value: "single", label: t("settings.video.overlaySingle") },
+                        { value: "owned", label: t("settings.video.overlayOwned") },
+                      ]}
+                      onChange={(val) => onUpdateSettings({ overlay_mode: val })}
+                    />
+                  </SettingRow>
+                )}
+
+                <SettingRow title={t("settings.video.glassMode")}>
+                  <SegmentedControl<GlassMode>
+                    ariaLabel={t("settings.video.glassMode")}
+                    value={
+                      glassModeOptions.some((o) => o.value === settings.glass_mode)
+                        ? settings.glass_mode
+                        : "css"
+                    }
+                    options={glassModeOptions}
+                    onChange={(val) => onUpdateSettings({ glass_mode: val })}
+                  />
+                </SettingRow>
+              </SettingsGroup>
+
+              <SettingsGroup>
+                <div className="px-3.5 py-3 flex flex-col gap-2">
+                  <div className="flex flex-col gap-0.5">
+                    <div className="text-[13px] font-medium text-[var(--luna-text-primary)]">
+                      {t("settings.video.customOptions")}
+                    </div>
+                    <div className="text-[12px] text-[var(--luna-text-muted)]">
+                      {t("settings.video.customOptionsDesc")}
+                    </div>
+                  </div>
+                  <textarea
+                    rows={3}
+                    value={customOptionsText}
+                    onChange={(e) => setCustomOptionsText(e.target.value)}
+                    placeholder="deband=yes&#10;tone-mapping=bt.2446a"
+                    className="w-full p-2.5 rounded-[var(--radius-sm)] bg-[var(--luna-surface)] border border-[var(--luna-border)] luna-telemetry text-[var(--luna-text-primary)] resize-y"
+                  />
+                  <div className="flex justify-end">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        const lines = customOptionsText
+                          .split("\n")
+                          .map((line) => line.trim())
+                          .filter(Boolean);
+                        onUpdateSettings({ custom_mpv_options: lines });
+                        onShowToast(t("common.saved"), "success");
+                      }}
+                    >
+                      {t("common.apply")}
+                    </Button>
+                  </div>
                 </div>
-              </div>
+              </SettingsGroup>
             </div>
           )}
 
           {/* KEYMAPS */}
           {activeTab === "keymaps" && (
-            <div className="flex flex-col gap-5">
-              <SettingRow
-                title={t("settings.keymaps.preset")}
-                description={t("settings.keymaps.presetDesc")}
-              >
-                <SegmentedControl<KeymapPresetId>
-                  ariaLabel={t("settings.keymaps.preset")}
-                  value={settings.keymap_preset}
-                  options={[
-                    { value: "iina", label: t("settings.keymaps.iina") },
-                    { value: "potplayer", label: t("settings.keymaps.potplayer") },
-                  ]}
-                  onChange={(val) => onUpdateSettings({ keymap_preset: val })}
-                />
-              </SettingRow>
+            <div className="flex flex-col gap-4">
+              <SettingsGroup>
+                <SettingRow title={t("settings.keymaps.preset")}>
+                  <SegmentedControl<KeymapPresetId>
+                    ariaLabel={t("settings.keymaps.preset")}
+                    value={settings.keymap_preset}
+                    options={[
+                      { value: "iina", label: t("settings.keymaps.iina") },
+                      { value: "potplayer", label: t("settings.keymaps.potplayer") },
+                    ]}
+                    onChange={(val) => onUpdateSettings({ keymap_preset: val })}
+                  />
+                </SettingRow>
+              </SettingsGroup>
 
               <div className="rounded-[var(--radius-md)] border border-[var(--luna-border)] overflow-hidden">
-                <div className="grid grid-cols-[1fr_auto] px-3.5 py-2 bg-[var(--luna-surface-subtle)] text-[12px] font-medium text-[var(--luna-text-muted)] border-b border-[var(--luna-border)]">
+                <div className="grid grid-cols-[1fr_auto] px-3.5 py-2 bg-[var(--luna-surface-subtle)] text-[11.5px] font-medium text-[var(--luna-text-muted)] border-b border-[var(--luna-border)]">
                   <span>{t("settings.keymaps.action")}</span>
                   <span>{t("settings.keymaps.shortcut")}</span>
                 </div>
@@ -534,11 +622,11 @@ export function SettingsModal({
                   {keymapBindings.map((spec) => (
                     <div
                       key={`${settings.keymap_preset}-${spec.action}`}
-                      className="grid grid-cols-[1fr_auto] items-center px-3.5 py-2 text-[13px]"
+                      className="grid grid-cols-[1fr_auto] items-center px-3.5 py-1.5 text-[12.5px]"
                     >
                       <span className="text-[var(--luna-text-primary)]">{t(spec.labelKey)}</span>
                       <kbd className="luna-telemetry px-2 py-0.5 rounded-[var(--radius-xs)] bg-[var(--luna-surface-subtle)] border border-[var(--luna-border)] text-[var(--luna-text-secondary)]">
-                        {spec.displayKey}
+                        {formatDisplayKey(spec.displayKey, platform.os)}
                       </kbd>
                     </div>
                   ))}
@@ -547,35 +635,11 @@ export function SettingsModal({
             </div>
           )}
 
-          {/* APPEARANCE */}
-          {activeTab === "appearance" && (
-            <div className="flex flex-col gap-5">
-              <SettingRow
-                title={t("settings.appearance.theme")}
-                description={t("settings.appearance.themeDesc")}
-              >
-                <SegmentedControl<ThemePreference>
-                  ariaLabel={t("settings.appearance.theme")}
-                  value={settings.theme}
-                  options={[
-                    { value: "system", label: t("settings.appearance.system") },
-                    { value: "light", label: t("settings.appearance.light") },
-                    { value: "dark", label: t("settings.appearance.dark") },
-                  ]}
-                  onChange={(val) => {
-                    setThemePref(val);
-                    onUpdateSettings({ theme: val });
-                  }}
-                />
-              </SettingRow>
-            </div>
-          )}
-
-          {/* PLUGINS */}
+          {/* PLUGINS MANAGER */}
           {activeTab === "plugins" && (
-            <div className="flex flex-col gap-5">
+            <div className="flex flex-col gap-4">
               <div className="flex items-center justify-between gap-2">
-                <div className="text-[13.5px] font-medium text-[var(--luna-text-primary)]">
+                <div className="text-[13.5px] font-semibold text-[var(--luna-text-primary)]">
                   {t("settings.tab.plugins")} ({plugins.length})
                 </div>
                 <Button variant="primary" size="sm" onClick={onInstallPlugin}>
@@ -584,35 +648,53 @@ export function SettingsModal({
                 </Button>
               </div>
 
-              {plugins.length === 0 ? (
+              {sortedPlugins.length === 0 ? (
                 <div className="py-6 text-[13px] text-[var(--luna-text-muted)]">
                   {t("settings.plugins.empty")}
                 </div>
               ) : (
-                <div className="flex flex-col divide-y divide-[var(--luna-border)] border-y border-[var(--luna-border)]">
-                  {plugins.map((plugin) => {
+                <SettingsGroup>
+                  {sortedPlugins.map((plugin) => {
                     const errMsg = pluginErrors[plugin.id];
+                    const displayName = resolvePluginName(plugin, locale);
+                    const displayDesc = resolvePluginDescription(plugin, locale);
+                    const settingsSlot = plugin.enabled
+                      ? sortedSettingsSlots.find((s) => s.pluginId === plugin.id)
+                      : undefined;
                     return (
-                      <div key={plugin.id} className="py-4 flex flex-col gap-2.5">
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="min-w-0 flex flex-col gap-0.5">
-                            <div className="flex items-center gap-2">
-                              <span className="text-[14px] font-semibold text-[var(--luna-text-primary)]">
-                                {plugin.name}
+                      <div key={plugin.id} className="px-3.5 py-3 flex flex-col gap-2">
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="min-w-0 flex-1 flex flex-col gap-0.5">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="text-[13.5px] font-semibold text-[var(--luna-text-primary)] truncate">
+                                {displayName}
                               </span>
-                              <span className="luna-telemetry text-[11.5px] text-[var(--luna-text-muted)]">
+                              <span className="luna-telemetry text-[11px] text-[var(--luna-text-muted)] shrink-0">
                                 v{plugin.version}
                               </span>
-                              <span className="text-[11.5px] text-[var(--luna-text-muted)]">
+                              <span className="text-[11px] text-[var(--luna-text-muted)] shrink-0">
                                 {plugin.builtin ? t("common.builtin") : t("common.custom")}
                               </span>
                             </div>
-                            <p className="m-0 text-[12.5px] text-[var(--luna-text-muted)]">
-                              {plugin.description}
-                            </p>
+                            {displayDesc && (
+                              <p className="m-0 text-[12px] text-[var(--luna-text-muted)] truncate">
+                                {displayDesc}
+                              </p>
+                            )}
                           </div>
 
                           <div className="flex items-center gap-2 shrink-0">
+                            {settingsSlot && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => setActiveTab(`plugin:${settingsSlot.id}`)}
+                                className="h-7 px-2 text-[12px] text-[var(--luna-accent)]"
+                              >
+                                <span>{t("settings.plugins.openSettings")}</span>
+                                <ChevronRight size={13} />
+                              </Button>
+                            )}
                             {!plugin.builtin && (
                               <Button
                                 variant="ghost"
@@ -625,7 +707,7 @@ export function SettingsModal({
                               </Button>
                             )}
                             <Switch
-                              ariaLabel={plugin.name}
+                              ariaLabel={displayName}
                               checked={plugin.enabled}
                               onChange={(checked) => onTogglePlugin(plugin.id, checked)}
                             />
@@ -633,29 +715,34 @@ export function SettingsModal({
                         </div>
 
                         {plugin.capabilities.length > 0 && (
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-[11.5px] text-[var(--luna-text-muted)] mr-1">
-                              {t("settings.plugins.capabilities")}:
-                            </span>
-                            {plugin.capabilities.map((cap) => {
-                              const granted = plugin.granted_capabilities.includes(cap);
-                              return (
-                                <button
-                                  key={`${plugin.id}-${cap}`}
-                                  type="button"
-                                  onClick={() => onTogglePluginCapability(plugin.id, cap)}
-                                  className={cn(
-                                    "px-2 py-0.5 rounded-[var(--radius-xs)] text-[11.5px] font-medium border cursor-pointer",
-                                    granted
-                                      ? "bg-[var(--luna-surface-subtle)] border-[var(--luna-border-strong)] text-[var(--luna-text-primary)]"
-                                      : "bg-transparent border-[var(--luna-border)] text-[var(--luna-text-muted)] line-through"
-                                  )}
-                                >
-                                  {t(`settings.plugins.cap.${cap}`)}
-                                </button>
-                              );
-                            })}
-                          </div>
+                          <details className="text-[12px] text-[var(--luna-text-secondary)]">
+                            <summary className="cursor-pointer select-none text-[11.5px] text-[var(--luna-text-muted)] hover:text-[var(--luna-text-primary)] w-fit">
+                              {t("settings.plugins.permissionsSummary", {
+                                count: plugin.capabilities.length,
+                              })}
+                            </summary>
+                            <div className="pt-2 grid grid-cols-2 gap-1.5">
+                              {plugin.capabilities.map((cap) => {
+                                const granted = plugin.granted_capabilities.includes(cap);
+                                return (
+                                  <label
+                                    key={`${plugin.id}-${cap}`}
+                                    className="inline-flex items-center gap-2 cursor-pointer text-[12px] text-[var(--luna-text-primary)]"
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={granted}
+                                      onChange={() => onTogglePluginCapability(plugin.id, cap)}
+                                      className="rounded cursor-pointer"
+                                    />
+                                    <span className="truncate">
+                                      {t(`settings.plugins.cap.${cap}`)}
+                                    </span>
+                                  </label>
+                                );
+                              })}
+                            </div>
+                          </details>
                         )}
 
                         {errMsg && (
@@ -664,41 +751,66 @@ export function SettingsModal({
                       </div>
                     );
                   })}
-                </div>
-              )}
-
-              {/* Mounted Plugin settings-tab Panes */}
-              {settingsSlots.length > 0 && (
-                <div className="flex flex-col gap-4 pt-1">
-                  <h2 className="m-0 text-[14px] font-semibold text-[var(--luna-text-primary)]">
-                    {t("settings.plugins.settingsPanes")}
-                  </h2>
-                  {settingsSlots.map((slot) => (
-                    <div
-                      key={slot.id}
-                      className="p-4 rounded-[var(--radius-md)] bg-[var(--luna-surface-subtle)] border border-[var(--luna-border)] flex flex-col gap-2.5"
-                    >
-                      <div className="text-[13px] font-semibold text-[var(--luna-text-primary)]">
-                        {resolveSlotLabel(slot)}
-                      </div>
-                      <PluginSlotMount slot={slot} locale={locale} theme={theme} />
-                    </div>
-                  ))}
-                </div>
+                </SettingsGroup>
               )}
             </div>
           )}
 
-          {/* UPDATES & ABOUT */}
+          {/* DYNAMIC PLUGIN SETTINGS PANE */}
+          {activePluginSlot && (
+            <div
+              data-testid={`settings-plugin-pane-${activePluginSlot.pluginId}`}
+              className="flex flex-col gap-4"
+            >
+              <div className="flex items-center justify-between gap-3 pb-3 border-b border-[var(--luna-border)]">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="w-8 h-8 shrink-0 rounded-[var(--radius-sm)] bg-[var(--luna-surface-subtle)] text-[var(--luna-accent)] flex items-center justify-center">
+                    <PluginSlotIcon name={activePluginSlot.icon} size={16} />
+                  </span>
+                  <div className="min-w-0 flex flex-col">
+                    <span className="text-[14px] font-semibold text-[var(--luna-text-primary)] truncate">
+                      {activePluginRecord
+                        ? resolvePluginName(activePluginRecord, locale)
+                        : resolveSlotLabel(activePluginSlot)}
+                    </span>
+                    {activePluginRecord && (
+                      <span className="luna-telemetry text-[11.5px] text-[var(--luna-text-muted)]">
+                        v{activePluginRecord.version} {"\u00b7"}{" "}
+                        {activePluginRecord.builtin ? t("common.builtin") : t("common.custom")}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                {activePluginRecord && (
+                  <Switch
+                    ariaLabel={resolvePluginName(activePluginRecord, locale)}
+                    checked={activePluginRecord.enabled}
+                    onChange={(checked) => onTogglePlugin(activePluginRecord.id, checked)}
+                  />
+                )}
+              </div>
+
+              <div className="p-4 rounded-[var(--radius-md)] bg-[var(--luna-surface-subtle)] border border-[var(--luna-border)]">
+                <PluginSlotMount
+                  key={activePluginSlot.id}
+                  slot={activePluginSlot}
+                  locale={locale}
+                  theme={theme}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* ABOUT */}
           {activeTab === "about" && (
-            <div className="flex flex-col gap-5">
+            <div className="flex flex-col gap-4">
               <div className="flex items-center gap-4">
-                <BrandLogo size={52} variant="tile" />
+                <BrandLogo size={48} variant="tile" />
                 <div className="flex flex-col gap-0.5">
-                  <div className="text-[18px] font-semibold tracking-[-0.02em] text-[var(--luna-text-primary)]">
+                  <div className="text-[17px] font-semibold tracking-[-0.02em] text-[var(--luna-text-primary)]">
                     {t("app.name")}
                   </div>
-                  <div className="text-[13px] text-[var(--luna-text-secondary)] luna-tabular">
+                  <div className="text-[12.5px] text-[var(--luna-text-secondary)] luna-tabular">
                     {t("settings.about.version", { version: platform.app_version })}
                   </div>
                   <div className="text-[12px] text-[var(--luna-text-muted)]">
@@ -707,26 +819,15 @@ export function SettingsModal({
                 </div>
               </div>
 
-              <SettingRow
-                title={t("settings.about.proxy")}
-                description={t("settings.about.proxyDesc")}
-              >
-                <Switch
-                  ariaLabel={t("settings.about.proxy")}
-                  checked={settings.update_proxy_enabled}
-                  onChange={(checked) => onUpdateSettings({ update_proxy_enabled: checked })}
-                />
-              </SettingRow>
-
-              <div className="p-4 rounded-[var(--radius-md)] bg-[var(--luna-surface-subtle)] border border-[var(--luna-border)] flex flex-col gap-3">
+              <div className="p-3.5 rounded-[var(--radius-md)] bg-[var(--luna-surface-subtle)] border border-[var(--luna-border)] flex flex-col gap-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <Button
                     variant="secondary"
-                    size="md"
+                    size="sm"
                     disabled={checkingUpdate || applyingUpdate}
                     onClick={() => void handleCheckUpdates()}
                   >
-                    <RefreshCw size={14} className={checkingUpdate ? "animate-spin" : ""} />
+                    <RefreshCw size={13} className={checkingUpdate ? "animate-spin" : ""} />
                     <span>
                       {checkingUpdate
                         ? t("settings.about.checking")
@@ -737,11 +838,11 @@ export function SettingsModal({
                   {updateCheck?.update_available && updateCheck.in_app_update_supported && (
                     <Button
                       variant="primary"
-                      size="md"
+                      size="sm"
                       disabled={applyingUpdate}
                       onClick={() => void handleApplyUpdate()}
                     >
-                      <Download size={14} />
+                      <Download size={13} />
                       <span>
                         {applyingUpdate
                           ? t("settings.about.updating")
@@ -752,7 +853,7 @@ export function SettingsModal({
                 </div>
 
                 {updateCheck && (
-                  <div className="flex flex-col gap-1.5 text-[13px]">
+                  <div className="flex flex-col gap-1.5 text-[12.5px]">
                     <div className="flex items-center gap-2 font-medium text-[var(--luna-text-primary)] luna-tabular">
                       <CheckCircle2 size={14} className="text-[var(--luna-success)] shrink-0" />
                       <span>
@@ -766,7 +867,7 @@ export function SettingsModal({
                       </span>
                     </div>
                     {updateCheck.release_notes && (
-                      <p className="m-0 text-[12.5px] text-[var(--luna-text-secondary)] whitespace-pre-line">
+                      <p className="m-0 text-[12px] text-[var(--luna-text-secondary)] whitespace-pre-line">
                         {updateCheck.release_notes}
                       </p>
                     )}
@@ -775,7 +876,7 @@ export function SettingsModal({
                         href={updateCheck.release_url}
                         target="_blank"
                         rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-[12.5px] text-[var(--luna-accent)] hover:underline w-fit"
+                        className="inline-flex items-center gap-1 text-[12px] text-[var(--luna-accent)] hover:underline w-fit"
                       >
                         <span>{t("settings.about.releasePage")}</span>
                         <ExternalLink size={12} />
@@ -823,23 +924,24 @@ export function SettingsModal({
   );
 }
 
+function SettingsGroup({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="rounded-[var(--radius-md)] border border-[var(--luna-border)] bg-[var(--luna-surface-subtle)]/50 divide-y divide-[var(--luna-border)]">
+      {children}
+    </div>
+  );
+}
+
 function SettingRow({
   title,
-  description,
   children,
 }: {
   title: string;
-  description?: string;
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-4">
-      <div className="min-w-[200px] flex-1 flex flex-col gap-0.5">
-        <div className="text-[13.5px] font-medium text-[var(--luna-text-primary)]">{title}</div>
-        {description && (
-          <div className="text-[12.5px] text-[var(--luna-text-muted)]">{description}</div>
-        )}
-      </div>
+    <div className="min-h-[44px] px-3.5 py-2 flex flex-wrap items-center justify-between gap-3">
+      <div className="text-[13px] font-medium text-[var(--luna-text-primary)]">{title}</div>
       <div className="shrink-0">{children}</div>
     </div>
   );

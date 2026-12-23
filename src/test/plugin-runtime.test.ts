@@ -101,6 +101,56 @@ describe("PluginRuntime SDK v1", () => {
     expect(runtime.getActiveTrayStatus()).toBeNull();
   });
 
+  it("tracks slot active state via updateSlot and resolves plugin slot icon for tray status", async () => {
+    const { runtime } = makeRuntime();
+    const record: PluginRecord = {
+      id: "active-toolbar-test",
+      name: "Active Toolbar Test",
+      version: "1.0.0",
+      description: "Test toolbar active toggle",
+      author: "LunaMPV",
+      api_version: "1.0",
+      entry: "index.js",
+      slots: ["toolbar-action"],
+      capabilities: [],
+      granted_capabilities: [],
+      enabled: true,
+      builtin: true,
+      root_dir: "plugins/active-toolbar-test",
+      bundled_files: ["index.js"],
+      declared_locales: {},
+      module_sources: {
+        "index.js": `
+          export function activate(ctx) {
+            let on = false;
+            ctx.ui.registerSlot("toolbar-action", {
+              id: "toggle-btn",
+              title: "Toggle",
+              icon: "sparkles",
+              active: false,
+              onClick() {
+                on = !on;
+                ctx.ui.updateSlot("toggle-btn", { active: on });
+              }
+            });
+            ctx.ui.setTrayStatus({ text: "Shader Active", active: true });
+          }
+        `,
+      },
+    };
+
+    await runtime.syncPlugins([record]);
+    const before = runtime.getSlotById("toggle-btn");
+    expect(before?.active).toBe(false);
+    expect(runtime.getActiveTrayStatusInfo()).toEqual({
+      text: "Shader Active",
+      icon: "sparkles",
+    });
+
+    await before?.onClick?.();
+    expect(runtime.getSlotById("toggle-btn")?.active).toBe(true);
+  });
+
   it("isolates plugin activation errors and rejects undeclared slot registration", async () => {
     const { runtime } = makeRuntime();
     const badPlugin: PluginRecord = {

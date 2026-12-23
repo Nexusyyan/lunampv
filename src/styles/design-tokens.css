@@ -33,7 +33,7 @@
   --color-cinema-stage: #000000;
   --color-cinema-hud-bg: #0f141f8f;
   --color-cinema-hud-bg-win: #0e121cc2;
-  --color-cinema-drawer-bg: #0d111bad;
+  --color-cinema-drawer-bg: #0d111bc7;
   --color-cinema-hairline: #e2eeff2e;
   --color-cinema-specular: #ffffff29;
   --color-cinema-text-primary: #f8fafc;
@@ -75,7 +75,7 @@
   --spacing-lg: 16px;
   --spacing-xl: 24px;
   --spacing-hud-clearance: 20px;
-  --spacing-drawer-width: 300px;
+  --spacing-drawer-width: 320px;
   --spacing-tray-width: 308px;
   --spacing-titlebar-height: 44px;
 }

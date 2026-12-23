@@ -265,9 +265,35 @@ export class PluginRuntime {
   }
 
   public getActiveTrayStatus(): string | null {
+    return this.getActiveTrayStatusInfo()?.text ?? null;
+  }
+
+  public getActiveTrayStatusInfo(): { text: string; icon?: string } | null {
     const items = Array.from(this.trayStatuses.values()).filter((s) => s.text.trim().length > 0);
     if (items.length === 0) return null;
-    return items.map((s) => s.text).join(" | ");
+    const primary = items[0];
+    const icon = primary.icon ?? this.resolvePluginIcon(primary.pluginId);
+    return {
+      text: items.map((s) => s.text).join(" | "),
+      icon,
+    };
+  }
+
+  private resolvePluginIcon(pluginId: string): string | undefined {
+    const priority: PluginSlotType[] = [
+      "toolbar-action",
+      "inspector-tab",
+      "empty-state-action",
+      "settings-tab",
+    ];
+    for (const slotType of priority) {
+      for (const slot of this.slots.values()) {
+        if (slot.pluginId === pluginId && slot.slotType === slotType && slot.icon) {
+          return slot.icon;
+        }
+      }
+    }
+    return undefined;
   }
 
   public getPluginError(pluginId: string): string | undefined {
@@ -555,11 +581,20 @@ export class PluginRuntime {
       },
       updateSlot: (
         slotId: string,
-        patch: Partial<Pick<PluginSlotDescriptor, "title" | "description" | "badge">>
+        patch: Partial<
+          Pick<PluginSlotDescriptor, "title" | "description" | "badge" | "icon" | "active">
+        >
       ) => {
         const existing = runtime.slots.get(slotId);
         if (!existing || existing.pluginId !== pluginId) return;
-        runtime.slots.set(slotId, { ...existing, ...patch });
+        const next: RegisteredPluginSlot = { ...existing, ...patch };
+        if (patch.title !== undefined) {
+          next.titleKey = undefined;
+        }
+        if (patch.description !== undefined) {
+          next.descriptionKey = undefined;
+        }
+        runtime.slots.set(slotId, next);
         runtime.notifyState();
       },
     });

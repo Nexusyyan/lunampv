@@ -1,28 +1,36 @@
-import { useCallback, useEffect, useState, type ChangeEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useState,
+  type ChangeEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
 import {
   AppWindow,
   FolderOpen,
   Pause,
   Play,
   Power,
-  Radio,
   RotateCcw,
   RotateCw,
   Settings,
 } from "lucide-react";
 import { BrandLogo } from "../components/BrandLogo";
+import { PluginSlotIcon } from "../components/PluginSlotHost";
 import { Button } from "../components/ui/Button";
 import { cn } from "../lib/cn";
 import { formatProgressPercent, formatTimecode } from "../lib/format";
 import { useI18n } from "../lib/i18n";
-import { ipc, isTauriRuntime } from "../lib/ipc";
+import { createEmptyTrayState, ipc, isTauriRuntime } from "../lib/ipc";
 import { useTheme } from "../lib/theme";
 import type { TraySyncState } from "../types/ipc";
 
 export function TrayPopover() {
   const { t, setPreference: setLocalePref } = useI18n();
   const { setPreference: setThemePref } = useTheme();
-  const [state, setState] = useState<TraySyncState>(() => ipc.getPreviewTrayState());
+  const [state, setState] = useState<TraySyncState>(() =>
+    isTauriRuntime() ? createEmptyTrayState() : ipc.getPreviewTrayState()
+  );
 
   const refreshOnDemand = useCallback(async () => {
     try {
@@ -111,6 +119,17 @@ export function TrayPopover() {
     await ipc.mpvSetProperty("time-pos", nextPos);
   };
 
+  const handleSeekKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (!state.has_media || state.duration <= 0) return;
+    if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      void handleSeekRelative(-5);
+    } else if (event.key === "ArrowRight") {
+      event.preventDefault();
+      void handleSeekRelative(5);
+    }
+  };
+
   const handleShowMain = async (options?: { openSettings?: boolean; openPlugins?: boolean }) => {
     await ipc.trayHidePopover();
     await ipc.windowShowMain(options);
@@ -130,6 +149,7 @@ export function TrayPopover() {
     await ipc.appQuit();
   };
 
+  const isNative = isTauriRuntime();
   const progressPct = formatProgressPercent(state.time_pos, state.duration);
   const statusLabel = state.warning
     ? t("tray.statusWarning")
@@ -151,12 +171,15 @@ export function TrayPopover() {
     <div
       className={cn(
         "w-full min-h-full flex items-start justify-center",
-        !isTauriRuntime() && "p-4 luna-desktop-shell min-h-screen items-center"
+        !isNative && "p-4 luna-desktop-shell min-h-screen items-center"
       )}
     >
       <section
         aria-label={t("app.name")}
-        className="w-[308px] max-h-[460px] luna-surface rounded-[var(--radius-lg)] shadow-[var(--luna-popover-shadow)] p-3 flex flex-col gap-3 overflow-hidden"
+        className={cn(
+          "w-[308px] max-h-[460px] luna-surface rounded-[var(--radius-lg)] p-3 flex flex-col gap-3 overflow-hidden",
+          !isNative && "shadow-[var(--luna-popover-shadow)]"
+        )}
       >
         {/* Compact Brand Header + Playback State Dot */}
         <header className="flex items-center justify-between gap-2 pb-2 border-b border-[var(--luna-border)]">
@@ -172,82 +195,89 @@ export function TrayPopover() {
           </div>
         </header>
 
-        {/* Active Media & Transport */}
-        <div className="flex flex-col gap-2.5">
-          <div className="text-[13px] font-medium text-[var(--luna-text-primary)] truncate">
-            {state.has_media && state.title ? state.title : t("tray.noMedia")}
-          </div>
+        {/* Active Media & Transport (seekbar & transport hidden cleanly when idle) */}
+        {state.has_media ? (
+          <div className="flex flex-col gap-2.5">
+            <div className="text-[13px] font-medium text-[var(--luna-text-primary)] truncate">
+              {state.title || t("app.name")}
+            </div>
 
-          {/* Slim Seek Bar */}
-          <div className="flex flex-col gap-1">
-            <div className="relative h-4 flex items-center">
-              <div className="w-full h-1 rounded-full bg-[var(--luna-surface-subtle)] overflow-hidden">
-                <div
-                  className="h-full bg-[var(--luna-accent)] rounded-full"
-                  style={{ width: `${progressPct}%` }}
+            {/* Slim Seek Bar */}
+            <div className="flex flex-col gap-1">
+              <div className="relative h-4 flex items-center">
+                <div className="w-full h-1 rounded-full bg-[var(--luna-surface-subtle)] overflow-hidden">
+                  <div
+                    className="h-full bg-[var(--luna-accent)] rounded-full"
+                    style={{ width: `${progressPct}%` }}
+                  />
+                </div>
+                <input
+                  type="range"
+                  aria-label={t("stage.seek")}
+                  aria-valuetext={`${formatTimecode(state.time_pos)} / ${formatTimecode(state.duration)}`}
+                  min={0}
+                  max={Math.max(1, state.duration || 1)}
+                  step={0.5}
+                  value={Math.min(state.time_pos, Math.max(1, state.duration || 1))}
+                  disabled={state.duration <= 0}
+                  onChange={(e) => void handleSeekInput(e)}
+                  onKeyDown={handleSeekKeyDown}
+                  className="luna-range absolute inset-0 w-full h-full opacity-0 hover:opacity-100 focus-visible:opacity-100"
                 />
               </div>
-              <input
-                type="range"
-                aria-label={t("stage.play")}
-                min={0}
-                max={Math.max(1, state.duration || 1)}
-                step={0.5}
-                value={Math.min(state.time_pos, Math.max(1, state.duration || 1))}
-                disabled={!state.has_media || state.duration <= 0}
-                onChange={(e) => void handleSeekInput(e)}
-                className="luna-range absolute inset-0 w-full h-full opacity-0 hover:opacity-100 focus-visible:opacity-100"
-              />
+              <div className="flex items-center justify-between text-[11.5px] text-[var(--luna-text-muted)] luna-telemetry">
+                <span>{formatTimecode(state.time_pos)}</span>
+                <span>{formatTimecode(state.duration)}</span>
+              </div>
             </div>
-            <div className="flex items-center justify-between text-[11.5px] text-[var(--luna-text-muted)] luna-telemetry">
-              <span>{formatTimecode(state.time_pos)}</span>
-              <span>{formatTimecode(state.duration)}</span>
-            </div>
-          </div>
 
-          {/* -10s / Play-Pause / +10s Controls */}
-          <div className="flex items-center justify-center gap-2">
-            <Button
-              variant="ghost"
-              size="icon"
-              disabled={!state.has_media}
-              onClick={() => void handleSeekRelative(-10)}
-              aria-label={t("tray.seekBack")}
-              title={t("tray.seekBack")}
-            >
-              <RotateCcw size={15} strokeWidth={1.75} />
-            </Button>
-            <Button
-              variant="primary"
-              size="md"
-              disabled={!state.has_media}
-              onClick={() => void handleTogglePlay()}
-              aria-label={state.playing ? t("stage.pause") : t("stage.play")}
-              className="h-9 w-12 rounded-[var(--radius-pill)] p-0"
-            >
-              {state.playing ? (
-                <Pause size={16} strokeWidth={2} />
-              ) : (
-                <Play size={16} strokeWidth={2} className="translate-x-[1px]" />
-              )}
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              disabled={!state.has_media}
-              onClick={() => void handleSeekRelative(10)}
-              aria-label={t("tray.seekForward")}
-              title={t("tray.seekForward")}
-            >
-              <RotateCw size={15} strokeWidth={1.75} />
-            </Button>
+            {/* -10s / Play-Pause / +10s Controls */}
+            <div className="flex items-center justify-center gap-2">
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => void handleSeekRelative(-10)}
+                aria-label={t("tray.seekBack")}
+                title={t("tray.seekBack")}
+              >
+                <RotateCcw size={15} strokeWidth={1.75} />
+              </Button>
+              <Button
+                variant="primary"
+                size="md"
+                onClick={() => void handleTogglePlay()}
+                aria-label={state.playing ? t("stage.pause") : t("stage.play")}
+                className="h-9 w-12 rounded-[var(--radius-pill)] p-0"
+              >
+                {state.playing ? (
+                  <Pause size={16} strokeWidth={2} />
+                ) : (
+                  <Play size={16} strokeWidth={2} className="translate-x-[1px]" />
+                )}
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => void handleSeekRelative(10)}
+                aria-label={t("tray.seekForward")}
+                title={t("tray.seekForward")}
+              >
+                <RotateCw size={15} strokeWidth={1.75} />
+              </Button>
+            </div>
           </div>
-        </div>
+        ) : (
+          <div className="py-2 text-[12.5px] text-[var(--luna-text-muted)] text-center">
+            {t("tray.noMedia")}
+          </div>
+        )}
 
         {/* Active Plugin Status Strip */}
         {state.plugin_status && (
           <div className="px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--luna-surface-subtle)] flex items-center gap-2 text-[12px] text-[var(--luna-text-secondary)]">
-            <Radio size={13} className="shrink-0 text-[var(--luna-accent)]" />
+            <span className="shrink-0 text-[var(--luna-accent)] flex items-center">
+              <PluginSlotIcon name={state.plugin_icon ?? undefined} size={13} />
+            </span>
             <span className="truncate">{state.plugin_status}</span>
           </div>
         )}
@@ -264,11 +294,11 @@ export function TrayPopover() {
           </Button>
         </div>
 
-        {/* Footer: Settings & Plugins / Quit LunaMPV */}
+        {/* Footer: Settings / Quit LunaMPV */}
         <footer className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--luna-border)]">
           <button
             type="button"
-            onClick={() => void handleShowMain({ openPlugins: true })}
+            onClick={() => void handleShowMain({ openSettings: true })}
             className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--luna-text-secondary)] hover:text-[var(--luna-text-primary)] cursor-pointer bg-transparent border-0 px-1.5 py-1 rounded-[var(--radius-xs)] hover:bg-[var(--luna-surface-hover)]"
           >
             <Settings size={13} strokeWidth={1.75} />

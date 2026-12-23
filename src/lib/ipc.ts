@@ -50,9 +50,31 @@ export const DEFAULT_SETTINGS: AppSettings = {
   volume: 100,
   speed: 1.0,
   muted: false,
-  update_proxy_enabled: true,
   custom_mpv_options: [],
 };
+
+export function createEmptyTrayState(): TraySyncState {
+  const prefersDark =
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-color-scheme: dark)").matches;
+  const isZh =
+    typeof navigator !== "undefined" &&
+    typeof navigator.language === "string" &&
+    navigator.language.toLowerCase().startsWith("zh");
+  return {
+    playing: false,
+    has_media: false,
+    title: "",
+    time_pos: 0,
+    duration: 0,
+    plugin_status: null,
+    plugin_icon: null,
+    theme: prefersDark ? "dark" : "light",
+    locale: isZh ? "zh-CN" : "en",
+    warning: false,
+  };
+}
 
 export const EMPTY_TELEMETRY: MpvTelemetry = {
   initialized: false,
@@ -290,7 +312,12 @@ function createInitialPreviewStore(): PreviewStore {
       title: activeDemo ? telemetry.media_title : "",
       time_pos: telemetry.time_pos,
       duration: telemetry.duration,
-      plugin_status: activeDemo ? "Quality Lab: ArtCNN C4F16" : null,
+      plugin_status: activeDemo
+        ? paramLang === "zh-CN"
+          ? "\u753b\u8d28\u5b9e\u9a8c\u5ba4: ArtCNN C4F16"
+          : "Quality Lab: ArtCNN C4F16"
+        : null,
+      plugin_icon: activeDemo ? "sparkles" : null,
       theme: paramTheme === "light" ? "light" : "dark",
       locale: paramLang === "zh-CN" ? "zh-CN" : "en",
       warning: false,
@@ -356,7 +383,7 @@ const FALLBACK_PREVIEW_PLUGINS: PluginRecord[] = [
     id: "quality-lab",
     name: "Quality Lab",
     version: "0.1.0",
-    description: "Upscaling shader presets, VapourSynth interpolation, and live GPU telemetry.",
+    description: "Shader presets, interpolation, GPU stats",
     author: "LunaMPV",
     api_version: "1.0",
     entry: "index.js",
@@ -454,7 +481,7 @@ export function activate(ctx) {
     id: "watch-together",
     name: "Watch Together",
     version: "0.1.0",
-    description: "Synchronized playback rooms with LAN HTTP Range sharing and reactions.",
+    description: "Synced watch rooms with chat",
     author: "LunaMPV",
     api_version: "1.0",
     entry: "index.js",
@@ -503,9 +530,9 @@ export function activate(ctx) {
   },
   {
     id: "online-danmaku",
-    name: "Online Stream & Danmaku",
+    name: "Online & Danmaku",
     version: "0.1.0",
-    description: "Resolve online streams via yt-dlp and render 60fps HTML5 Canvas danmaku.",
+    description: "Online streams with live danmaku",
     author: "LunaMPV",
     api_version: "1.0",
     entry: "index.js",
@@ -972,6 +999,15 @@ export const ipc = {
     return previewStore.fullscreen;
   },
 
+  async windowSetTrafficLightsHidden(hidden: boolean): Promise<void> {
+    if (!isTauriRuntime()) return;
+    try {
+      await invoke("window_set_traffic_lights_hidden", { hidden });
+    } catch {
+      // Gracefully no-op on non-macOS or unsupported runtimes
+    }
+  },
+
   async windowShowMain(options?: { openSettings?: boolean; openPlugins?: boolean }): Promise<void> {
     if (isTauriRuntime()) {
       await invoke("window_show_main", {
@@ -1347,9 +1383,9 @@ export const ipc = {
   },
 
   // updater commands
-  async updaterCheck(useProxy = true): Promise<UpdateCheckResult> {
+  async updaterCheck(): Promise<UpdateCheckResult> {
     if (isTauriRuntime()) {
-      return invoke<UpdateCheckResult>("updater_check", { useProxy });
+      return invoke<UpdateCheckResult>("updater_check");
     }
     return {
       current_version: "0.1.0",
@@ -1370,9 +1406,9 @@ export const ipc = {
     };
   },
 
-  async updaterDownloadAndApply(useProxy = true): Promise<UpdateApplyResult> {
+  async updaterDownloadAndApply(): Promise<UpdateApplyResult> {
     if (isTauriRuntime()) {
-      return invoke<UpdateApplyResult>("updater_download_and_apply", { useProxy });
+      return invoke<UpdateApplyResult>("updater_download_and_apply");
     }
     emitPreviewEvent("updater-progress", {
       stage: "downloading",

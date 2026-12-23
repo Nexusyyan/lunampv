@@ -22,7 +22,11 @@ export interface AppSettings {
   volume: number;
   speed: number;
   muted: boolean;
-  update_proxy_enabled: boolean;
+  window_x?: number | null;
+  window_y?: number | null;
+  window_width?: number | null;
+  window_height?: number | null;
+  window_maximized?: boolean;
   custom_mpv_options: string[];
 }
 
@@ -330,6 +334,7 @@ export interface TraySyncState {
   time_pos: number;
   duration: number;
   plugin_status: string | null;
+  plugin_icon?: string | null;
   theme: ResolvedTheme;
   locale: Locale;
   warning: boolean;

@@ -69,7 +69,7 @@ colors:
     stage: "#000000"
     hud-bg: "rgba(15, 20, 31, 0.56)"
     hud-bg-win: "rgba(14, 18, 28, 0.76)"
-    drawer-bg: "rgba(13, 17, 27, 0.68)"
+    drawer-bg: "rgba(13, 17, 27, 0.78)"
     hairline: "rgba(226, 238, 255, 0.18)"
     specular: "rgba(255, 255, 255, 0.16)"
     text-primary: "#F8FAFC"
@@ -117,11 +117,11 @@ typography:
 
 LunaMPV opens directly into a calm functional workspace with zero marketing banners:
 
-- **Empty Launch Home:** Single-row `44px` draggable titlebar (`BrandLogo` + `LunaMPV` wordmark on left; Plugins, Settings, and `ZH / EN` locale toggle on right), centered focal drag-and-drop viewport (`max-width: 760px`), followed by a two-column bottom strip for **Recent Playback** (with watch-later timestamps) and **Active Plugin Launchers**.
+- **Empty Launch Home:** Single-row `44px` draggable titlebar (`BrandLogo` + `LunaMPV` wordmark on left; Settings gear icon and theme toggle on right), centered focal drag-and-drop viewport (`max-width: 760px`), followed by a two-column bottom strip for **Recent Playback** (with watch-later timestamps) and **Plugins** (automatically hidden when no plugin launchers are active, letting Recent Playback span full width).
 - **Cinema Playback Shell:** Edge-to-edge `100vw x 100vh` native `libmpv` video canvas (`macOS` `videoHostView` positioned strictly beneath transparent `WKWebView`; `Windows` Single-HWND behind transparent `WebView2` with an opaque black pre-frame cover until `videoWidth > 0`).
-  - Top auto-hiding `44px` translucent scrim (`data-tauri-drag-region`) showing file title, keymap badge, and window controls.
+  - Top auto-hiding `44px` translucent scrim (`data-tauri-drag-region`) showing back button, file title, settings action, and window controls (with macOS traffic lights synchronized to HUD visibility).
   - Bottom centered floating pill HUD (`max-width: 720px`, `20px` bottom clearance) with seekbar, hover thumbnail preview card (`160x90`), transport controls, volume/speed, track/subtitle quick popovers, playlist toggle, drawer toggle, and fullscreen toggle.
-  - Right-side slide-over glass inspector drawer (`300px` wide, inset `16px` from top/right/bottom clearance) hosting core tabs (`Tracks`, `Playlist`) plus mounted plugin tabs (`Quality Lab`, `Watch Together`, etc.).
+  - Right-side slide-over glass inspector drawer (`320px` wide, inset `16px` from top/right/bottom clearance) hosting a single-row tab strip (`Tracks`, `Playlist` as concise text plus mounted plugin tabs as compact icon buttons with tooltips).
 - **Custom System Tray / macOS Menu Bar Popover:** Fixed `308px` width, dynamic height (`max-height: 460px`), anchored strictly inside monitor `work_area` with `10px` DPI-scaled clearance.
 
 ```yaml
@@ -133,7 +133,7 @@ spacing:
   lg: "16px"
   xl: "24px"
   hud-clearance: "20px"
-  drawer-width: "300px"
+  drawer-width: "320px"
   tray-width: "308px"
   titlebar-height: "44px"
 ```
@@ -189,7 +189,7 @@ motion:
 
 ## Voice & Content Strategy
 
-- **Bilingual from Day 1 (`en` and `zh-CN`):** Auto-detect OS locale on first launch, persist manual override, and provide an instant `ZH / EN` switch in the Launch Home header and Settings. All Chinese copy lives strictly in `src/locales/zh-CN.json`; source files stay 100% pure 7-bit ASCII English.
+- **Bilingual from Day 1 (`en` and `zh-CN`):** Auto-detect OS locale on first launch, persist manual override, and provide a clean Language selector inside Settings -> General. All Chinese copy lives strictly in `src/locales/zh-CN.json`; source files stay 100% pure 7-bit ASCII English.
 - **Calm, Direct Microcopy:** Lead controls and status messages with user outcomes (`"Hardware decode active"`, `"Subtitle delay +0.10s"`, `"Ready to play"`), never raw internal FFI/error codes unless inside an expandable diagnostics disclosure.
 - **Typography Hygiene:** Sentence case on buttons and headings; zero decorative eyebrow kickers, zero marketing filler, zero em-dashes in UI copy.
 
@@ -268,17 +268,17 @@ components:
 ### Core Component Specifications
 
 1. **Floating Cinema Pill HUD:** Single centered pill containing two tight rows: full-width interactive seekbar (with `160x90` rounded hover thumbnail preview card and tabular timecodes) above a balanced transport row (Play/Pause, Volume slider, Playback Speed popover, Audio/Subtitle quick selectors, Playlist toggle, Inspector Drawer toggle, Fullscreen).
-2. **Right-Side Glass Inspector Drawer:** Mounted on demand (`300px` wide), top segmented tab strip switching between core tabs (`Tracks`, `Playlist`) and registered plugin tabs (e.g., `Quality Lab`, `Watch Together`). Uses tactile segmented selectors and switches (`shadcn/ui`) rather than native `<select>` dropdowns.
+2. **Right-Side Glass Inspector Drawer:** Mounted on demand (`320px` wide), single-row tab strip switching between core text tabs (`Tracks`, `Playlist`) and registered plugin icon tabs (e.g., `Quality Lab`, `Watch Together`, `Danmaku`) with accessible tooltips. Uses tactile segmented selectors and switches (`shadcn/ui`) rather than native `<select>` dropdowns.
 3. **Custom System Tray & macOS Menu Bar Mini-Controller (`index.html?view=tray`):**
    - **Click Model:** Left-click on Windows/macOS toggles the `308px` custom `tray-popup` mini-controller (with Right-click or Settings option to bring main window directly); `show_menu_on_left_click(false)` on `TrayIconBuilder`.
-   - **Content:** Compact brand header + playback state dot, active media title + slim seek bar + `-10s / Play-Pause / +10s` transport controls (ideal for background audio), active plugin status strip (e.g., Watch Together room state when active), `Show Window` / `Open File` quick row, and `Settings & Plugins` / `Quit LunaMPV` footer.
+   - **Content:** Compact brand header + playback state dot, active media title + slim seek bar + `-10s / Play-Pause / +10s` transport controls (hidden cleanly when idle with no media loaded), active plugin status strip using each plugin's own slot icon, `Show Window` / `Open File` quick row, and `Settings` / `Quit LunaMPV` footer.
    - **Icon Set (`src-tauri/icons/tray/`):** macOS idle uses `tray-template.png` (`icon_as_template(true)`); active/warn states and Windows taskbar select Light/Dark `44x44` `@2x` variants dynamically via `AppleInterfaceStyle` / `SystemUsesLightTheme`.
 4. **Declarative Plugin UI Slots:**
    - `hud-overlay`: Pointer-pass-through (`pointer-events: none`) full-viewport canvas/DOM layer above video and beneath HUD (used by 60fps HTML5 Bilibili Danmaku and Watch Together reaction bubbles).
-   - `inspector-tab`: Renders inside the `300px` right-side glass drawer inheriting `DESIGN.md` CSS custom properties automatically.
-   - `empty-state-action`: Clean entry row inside the Launch Home "Enabled Plugins" card.
-   - `toolbar-action`: Compact icon action in the HUD secondary control group.
-   - `settings-tab`: Dedicated pane inside Settings -> Plugins.
+   - `inspector-tab`: Renders inside the `320px` right-side glass drawer inheriting `DESIGN.md` CSS custom properties automatically.
+   - `empty-state-action`: Clean entry row inside the Launch Home "Plugins" card.
+   - `toolbar-action`: Compact icon action in the HUD secondary control group, supporting active state highlighting.
+   - `settings-tab`: Dedicated sidebar entry and settings pane under the dynamic Plugins section inside Settings (automatically added when enabled and unmounted when disabled).
 
 ## Do's and Don'ts
 

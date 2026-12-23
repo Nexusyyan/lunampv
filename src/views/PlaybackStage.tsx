@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type DragEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import {
@@ -28,12 +29,12 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
-import { Button } from "../components/ui/Button";
 import {
   PluginSlotIcon,
   PluginSlotMount,
   resolveSlotLabel,
 } from "../components/PluginSlotHost";
+import { Button } from "../components/ui/Button";
 import { WindowControls } from "../components/WindowControls";
 import { cn } from "../lib/cn";
 import {
@@ -55,6 +56,7 @@ import type {
   TrackInfo,
 } from "../types/ipc";
 import type { RegisteredPluginSlot } from "../types/plugin";
+import type { SettingsTabId } from "./SettingsModal";
 
 const SPEED_OPTIONS = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
 
@@ -70,13 +72,15 @@ interface PlaybackStageProps {
   fullscreen: boolean;
   drawerOpen: boolean;
   activeDrawerTab: string;
+  settingsOpen?: boolean;
+  nativeDragOver?: boolean;
   hudOverlaySlots: RegisteredPluginSlot[];
   toolbarSlots: RegisteredPluginSlot[];
   inspectorSlots: RegisteredPluginSlot[];
   onSetDrawerOpen: (open: boolean) => void;
   onSetDrawerTab: (tab: string) => void;
   onReturnHome: () => void;
-  onOpenSettings: (tab?: "general" | "plugins" | "keymaps") => void;
+  onOpenSettings: (tab?: SettingsTabId) => void;
   onTogglePlay: () => void;
   onSeekTo: (seconds: number) => void;
   onSetVolume: (volume: number) => void;
@@ -97,6 +101,7 @@ interface PlaybackStageProps {
   onAddPlaylistFile: () => void;
   onClearPlaylist: () => void;
   onSlotBadgeChange: (slotId: string, badge: string | undefined) => void;
+  onRefreshMetadata?: () => void;
 }
 
 export function PlaybackStage({
@@ -109,6 +114,8 @@ export function PlaybackStage({
   fullscreen,
   drawerOpen,
   activeDrawerTab,
+  settingsOpen = false,
+  nativeDragOver = false,
   hudOverlaySlots,
   toolbarSlots,
   inspectorSlots,
@@ -136,12 +143,15 @@ export function PlaybackStage({
   onAddPlaylistFile,
   onClearPlaylist,
   onSlotBadgeChange,
+  onRefreshMetadata,
 }: PlaybackStageProps) {
   const { t, locale } = useI18n();
   const [hudVisible, setHudVisible] = useState(true);
   const [isHoveringHud, setIsHoveringHud] = useState(false);
   const [activePopover, setActivePopover] = useState<ActivePopover>(null);
   const [isDragOver, setIsDragOver] = useState(false);
+  const [isAdjustingVolume, setIsAdjustingVolume] = useState(false);
+  const volumeFadeTimerRef = useRef<number | null>(null);
 
   // Seekbar hover thumbnail preview state
   const seekBarRef = useRef<HTMLDivElement | null>(null);
@@ -154,10 +164,15 @@ export function PlaybackStage({
   const thumbCacheRef = useRef<Map<number, string>>(new Map());
   const lastThumbFetchMsRef = useRef<number>(0);
 
+  // Drawer tab keyboard refs
+  const tabRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
+
   // Native glass rect sync ref
   const hudRef = useRef<HTMLDivElement | null>(null);
   const hideTimerRef = useRef<number | null>(null);
   const clickTimerRef = useRef<number | null>(null);
+
+  const dragActive = isDragOver || nativeDragOver;
 
   const shouldStayVisible =
     telemetry.pause ||
@@ -165,6 +180,8 @@ export function PlaybackStage({
     isHoveringHud ||
     drawerOpen ||
     activePopover !== null ||
+    settingsOpen ||
+    dragActive ||
     settings.auto_hide_ms <= 0;
 
   const scheduleHide = useCallback(() => {
@@ -195,10 +212,51 @@ export function PlaybackStage({
     };
   }, [scheduleHide]);
 
+  useEffect(() => {
+    return () => {
+      if (volumeFadeTimerRef.current !== null) {
+        window.clearTimeout(volumeFadeTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Synchronize macOS native traffic lights visibility with HUD visibility during playback
+  useEffect(() => {
+    if (platform.os !== "macos") return;
+    const shouldHideTrafficLights = !hudVisible && !fullscreen && !settingsOpen;
+    void ipc.windowSetTrafficLightsHidden(shouldHideTrafficLights);
+  }, [platform.os, hudVisible, fullscreen, settingsOpen]);
+
+  // Always restore traffic lights cleanly on unmount
+  useEffect(() => {
+    if (platform.os !== "macos") return;
+    return () => {
+      void ipc.windowSetTrafficLightsHidden(false);
+    };
+  }, [platform.os]);
+
   // Clear thumbnail cache whenever media path changes
   useEffect(() => {
     thumbCacheRef.current.clear();
   }, [telemetry.path]);
+
+  // Refresh tracks/chapters on demand if user opens Tracks view before initial demux populated them
+  useEffect(() => {
+    if (!onRefreshMetadata) return;
+    if ((drawerOpen && activeDrawerTab === "tracks") || activePopover === "tracks") {
+      if (tracks.length === 0 && (telemetry.video_width > 0 || telemetry.duration > 0)) {
+        onRefreshMetadata();
+      }
+    }
+  }, [
+    drawerOpen,
+    activeDrawerTab,
+    activePopover,
+    tracks.length,
+    telemetry.video_width,
+    telemetry.duration,
+    onRefreshMetadata,
+  ]);
 
   // Sync macOS native NSVisualEffectView glass rect when glass_mode === "native"
   useEffect(() => {
@@ -369,6 +427,50 @@ export function PlaybackStage({
     wakeHud();
   };
 
+  const handleSeekBarKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (telemetry.duration <= 0) return;
+    const step = event.shiftKey ? 1 : 5;
+    if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      event.stopPropagation();
+      onSeekTo(Math.max(0, telemetry.time_pos - step));
+      wakeHud();
+    } else if (event.key === "ArrowRight") {
+      event.preventDefault();
+      event.stopPropagation();
+      onSeekTo(Math.min(telemetry.duration, telemetry.time_pos + step));
+      wakeHud();
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      event.stopPropagation();
+      onSeekTo(0);
+      wakeHud();
+    } else if (event.key === "End") {
+      event.preventDefault();
+      event.stopPropagation();
+      onSeekTo(telemetry.duration);
+      wakeHud();
+    }
+  };
+
+  const beginVolumeAdjust = () => {
+    if (volumeFadeTimerRef.current !== null) {
+      window.clearTimeout(volumeFadeTimerRef.current);
+      volumeFadeTimerRef.current = null;
+    }
+    setIsAdjustingVolume(true);
+  };
+
+  const endVolumeAdjust = () => {
+    if (volumeFadeTimerRef.current !== null) {
+      window.clearTimeout(volumeFadeTimerRef.current);
+    }
+    volumeFadeTimerRef.current = window.setTimeout(() => {
+      setIsAdjustingVolume(false);
+      volumeFadeTimerRef.current = null;
+    }, 600);
+  };
+
   const videoTracks = useMemo(
     () => tracks.filter((tr) => (tr.type ?? tr.track_type) === "video"),
     [tracks]
@@ -390,9 +492,45 @@ export function PlaybackStage({
     [inspectorSlots, activeDrawerTab]
   );
 
+  const resolvedDrawerTabId = activePluginDrawerSlot
+    ? activePluginDrawerSlot.id
+    : activeDrawerTab === "playlist"
+      ? "playlist"
+      : "tracks";
+
+  const drawerTabIds = useMemo(
+    () => ["tracks", "playlist", ...inspectorSlots.map((slot) => slot.id)],
+    [inspectorSlots]
+  );
+
+  const handleDrawerTabKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const idx = drawerTabIds.indexOf(resolvedDrawerTabId);
+    if (idx < 0 || drawerTabIds.length <= 1) return;
+    let nextIdx: number | null = null;
+    if (event.key === "ArrowRight") {
+      nextIdx = (idx + 1) % drawerTabIds.length;
+    } else if (event.key === "ArrowLeft") {
+      nextIdx = (idx - 1 + drawerTabIds.length) % drawerTabIds.length;
+    } else if (event.key === "Home") {
+      nextIdx = 0;
+    } else if (event.key === "End") {
+      nextIdx = drawerTabIds.length - 1;
+    }
+    if (nextIdx !== null) {
+      event.preventDefault();
+      event.stopPropagation();
+      const targetId = drawerTabIds[nextIdx];
+      onSetDrawerTab(targetId);
+      tabRefs.current.get(targetId)?.focus();
+    }
+  };
+
   const mediaTitle =
     telemetry.media_title || basenameFromPath(telemetry.filename || telemetry.path) || t("app.name");
   const progressPct = formatProgressPercent(telemetry.time_pos, telemetry.duration);
+  const isVolumeBoosted = !telemetry.mute && telemetry.volume > 100;
+  const volumeSliderFillPct = telemetry.mute ? 0 : Math.min(100, Math.max(0, telemetry.volume));
+  const showVolumeReadout = isAdjustingVolume || isVolumeBoosted;
 
   const hudGlassClass =
     settings.glass_mode === "native"
@@ -500,8 +638,11 @@ export function PlaybackStage({
       </div>
 
       {/* Drag-and-drop translucent indicator */}
-      {isDragOver && (
-        <div className="fixed inset-0 z-40 pointer-events-none flex items-center justify-center bg-black/45">
+      {dragActive && (
+        <div
+          data-testid="stage-drag-overlay"
+          className="fixed inset-0 z-40 pointer-events-none flex items-center justify-center bg-black/45"
+        >
           <div className="luna-cinema-popover px-5 py-3 text-[13.5px] font-medium text-[#f8fafc]">
             {t("stage.dropSubtitleHint")}
           </div>
@@ -515,7 +656,7 @@ export function PlaybackStage({
         onMouseLeave={() => setIsHoveringHud(false)}
         className={cn(
           "luna-hud-transition fixed top-0 inset-x-0 h-[44px] z-30 flex items-center justify-between pr-3",
-          platform.os === "macos" ? "pl-[76px]" : "pl-3",
+          platform.os === "macos" && !fullscreen ? "pl-[92px]" : "pl-3",
           hudVisible ? "opacity-100 translate-y-0" : "opacity-0 -translate-y-2 pointer-events-none"
         )}
         style={{
@@ -540,14 +681,7 @@ export function PlaybackStage({
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0" data-tauri-drag-region="false">
-          <button
-            type="button"
-            onClick={() => onOpenSettings("keymaps")}
-            className="h-6 px-2 rounded-[var(--radius-xs)] bg-white/10 hover:bg-white/18 text-[11.5px] font-medium text-[#cbd5e1] cursor-pointer border-0"
-          >
-            {settings.keymap_preset === "potplayer" ? "PotPlayer" : "IINA"}
-          </button>
+        <div className="flex items-center gap-1 shrink-0" data-tauri-drag-region="false">
           <Button
             variant="cinema"
             size="icon"
@@ -561,14 +695,11 @@ export function PlaybackStage({
         </div>
       </header>
 
-      {/* Bottom Centered Floating Lunar-Glass Pill HUD (constrained to unobstructed stage width when drawer is open) */}
+      {/* Bottom Centered Floating Lunar-Glass Pill HUD (uses CSS variables for zero drawer overlap) */}
       <div
         data-testid="cinema-hud-frame"
         data-drawer-open={drawerOpen ? "true" : "false"}
-        className={cn(
-          "fixed bottom-[20px] left-4 z-30 flex justify-center pointer-events-none",
-          drawerOpen ? "right-[332px]" : "right-4"
-        )}
+        className="luna-hud-frame fixed bottom-[20px] left-[var(--luna-drawer-gap)] z-30 flex justify-center pointer-events-none"
       >
         <div
           ref={hudRef}
@@ -580,238 +711,297 @@ export function PlaybackStage({
           }}
           className={cn(
             hudGlassClass,
-            "luna-hud-transition w-full max-w-[720px] px-4 py-3 flex flex-col gap-2.5",
+            "luna-hud-transition w-full max-w-[720px] min-w-0 px-4 py-3 flex flex-col gap-2.5",
             hudVisible
               ? "opacity-100 translate-y-0 pointer-events-auto"
               : "opacity-0 translate-y-3 pointer-events-none"
           )}
         >
-        {/* Row 1: Interactive Seekbar + 160x90 Hover Thumbnail Preview + Tabular Timecodes */}
-        <div className="flex items-center gap-3">
-          <span className="luna-telemetry text-[#f8fafc] min-w-[44px] text-left">
-            {formatTimecode(telemetry.time_pos)}
-          </span>
+          {/* Row 1: Interactive Seekbar + 160x90 Hover Thumbnail Preview + Tabular Timecodes */}
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="luna-telemetry text-[#f8fafc] min-w-[44px] text-left shrink-0">
+              {formatTimecode(telemetry.time_pos)}
+            </span>
 
-          <div
-            ref={seekBarRef}
-            role="slider"
-            tabIndex={0}
-            aria-label={t("stage.play")}
-            aria-valuemin={0}
-            aria-valuemax={Math.round(telemetry.duration || 0)}
-            aria-valuenow={Math.round(telemetry.time_pos || 0)}
-            onMouseMove={handleSeekBarMouseMove}
-            onMouseLeave={() => setHoverSeek(null)}
-            onClick={handleSeekBarClick}
-            className="relative flex-1 h-5 flex items-center cursor-pointer group"
-          >
-            {/* 160x90 Hover Thumbnail Preview Card */}
-            {hoverSeek && (
-              <div
-                data-testid="seek-thumbnail-preview"
-                className="pointer-events-none absolute bottom-7 -translate-x-1/2 z-40 flex flex-col items-center"
-                style={{ left: `${hoverSeek.leftPx}px` }}
-              >
-                <div className="w-[160px] h-[90px] rounded-[var(--radius-md)] overflow-hidden border border-white/20 bg-[#0b101b] shadow-[0_14px_34px_rgba(0,0,0,0.62)] relative">
-                  {hoverSeek.thumbSrc ? (
-                    <img
-                      src={hoverSeek.thumbSrc}
-                      alt=""
-                      className="w-full h-full object-cover block"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center bg-[#0f1625] text-[#94a3b8]">
-                      <Film size={20} strokeWidth={1.5} />
-                    </div>
-                  )}
-                  <div
-                    className="absolute inset-x-0 bottom-0 px-2 py-1 flex items-center justify-between gap-1.5"
-                    style={{
-                      background:
-                        "linear-gradient(to top, rgba(6, 10, 18, 0.88), rgba(6, 10, 18, 0))",
-                    }}
-                  >
-                    <span className="luna-telemetry text-[11px] text-[#f8fafc]">
-                      {formatTimecode(hoverSeek.time)}
-                    </span>
-                    {hoverSeek.chapterTitle && (
-                      <span className="text-[10.5px] text-[#cbd5e1] truncate">
-                        {hoverSeek.chapterTitle}
-                      </span>
+            <div
+              ref={seekBarRef}
+              role="slider"
+              tabIndex={0}
+              aria-label={t("stage.seek")}
+              aria-valuemin={0}
+              aria-valuemax={Math.round(telemetry.duration || 0)}
+              aria-valuenow={Math.round(telemetry.time_pos || 0)}
+              aria-valuetext={`${formatTimecode(telemetry.time_pos)} / ${formatTimecode(telemetry.duration)}`}
+              onMouseMove={handleSeekBarMouseMove}
+              onMouseLeave={() => setHoverSeek(null)}
+              onClick={handleSeekBarClick}
+              onKeyDown={handleSeekBarKeyDown}
+              className="relative flex-1 min-w-0 h-5 flex items-center cursor-pointer group focus-visible:outline-2 focus-visible:outline-[var(--color-dark-accent)] rounded"
+            >
+              {/* 160x90 Hover Thumbnail Preview Card */}
+              {hoverSeek && (
+                <div
+                  data-testid="seek-thumbnail-preview"
+                  className="pointer-events-none absolute bottom-7 -translate-x-1/2 z-40 flex flex-col items-center"
+                  style={{ left: `${hoverSeek.leftPx}px` }}
+                >
+                  <div className="w-[160px] h-[90px] rounded-[var(--radius-md)] overflow-hidden border border-white/20 bg-[#0b101b] shadow-[0_14px_34px_rgba(0,0,0,0.62)] relative">
+                    {hoverSeek.thumbSrc ? (
+                      <img
+                        src={hoverSeek.thumbSrc}
+                        alt=""
+                        className="w-full h-full object-cover block"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center bg-[#0f1625] text-[#94a3b8]">
+                        <Film size={20} strokeWidth={1.5} />
+                      </div>
                     )}
+                    <div
+                      className="absolute inset-x-0 bottom-0 px-2 py-1 flex items-center justify-between gap-1.5"
+                      style={{
+                        background:
+                          "linear-gradient(to top, rgba(6, 10, 18, 0.88), rgba(6, 10, 18, 0))",
+                      }}
+                    >
+                      <span className="luna-telemetry text-[11px] text-[#f8fafc]">
+                        {formatTimecode(hoverSeek.time)}
+                      </span>
+                      {hoverSeek.chapterTitle && (
+                        <span className="text-[10.5px] text-[#cbd5e1] truncate">
+                          {hoverSeek.chapterTitle}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
-              </div>
-            )}
-
-            {/* Seek Track */}
-            <div className="relative w-full h-1.5 rounded-full bg-[var(--color-cinema-track-bg)] overflow-hidden">
-              <div
-                className="h-full bg-[var(--color-dark-accent)] rounded-full"
-                style={{ width: `${progressPct}%` }}
-              />
-              {telemetry.duration > 0 &&
-                chapters.map((ch) => {
-                  const left = formatProgressPercent(ch.time, telemetry.duration);
-                  if (left <= 0.5 || left >= 99.5) return null;
-                  return (
-                    <span
-                      key={ch.index}
-                      aria-hidden="true"
-                      className="absolute top-0 bottom-0 w-[2px] bg-white/55"
-                      style={{ left: `${left}%` }}
-                    />
-                  );
-                })}
-            </div>
-
-            {/* Scrubber Handle */}
-            <span
-              aria-hidden="true"
-              className="luna-fast-transition absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3 h-3 rounded-full bg-[#f8fafc] shadow-[0_1px_5px_rgba(0,0,0,0.55)] opacity-0 group-hover:opacity-100"
-              style={{ left: `${progressPct}%` }}
-            />
-          </div>
-
-          <span className="luna-telemetry text-[#cbd5e1] min-w-[44px] text-right">
-            {formatTimecode(telemetry.duration)}
-          </span>
-        </div>
-
-        {/* Row 2: Balanced Transport & Controls */}
-        <div className="flex items-center justify-between gap-2">
-          {/* Left: Play/Pause + Volume */}
-          <div className="flex items-center gap-1.5">
-            <Button
-              variant="cinema"
-              size="icon"
-              onClick={onTogglePlay}
-              aria-label={telemetry.pause ? t("stage.play") : t("stage.pause")}
-              title={telemetry.pause ? t("stage.play") : t("stage.pause")}
-              className="w-9 h-8 bg-white/12 hover:bg-white/20"
-            >
-              {telemetry.pause ? (
-                <Play size={16} strokeWidth={2} className="translate-x-[1px]" />
-              ) : (
-                <Pause size={16} strokeWidth={2} />
               )}
-            </Button>
 
-            <Button
-              variant="cinema"
-              size="icon"
-              onClick={onToggleMute}
-              aria-label={telemetry.mute ? t("stage.unmute") : t("stage.mute")}
-              title={telemetry.mute ? t("stage.unmute") : t("stage.mute")}
-            >
-              {telemetry.mute || telemetry.volume <= 0 ? (
-                <VolumeX size={16} strokeWidth={1.75} />
-              ) : (
-                <Volume2 size={16} strokeWidth={1.75} />
-              )}
-            </Button>
-
-            <div className="flex items-center gap-2 w-[92px]">
-              <div className="relative flex-1 h-4 flex items-center">
-                <div className="w-full h-1 rounded-full bg-[var(--color-cinema-track-bg)] overflow-hidden">
-                  <div
-                    className="h-full bg-[#f8fafc] rounded-full"
-                    style={{
-                      width: `${telemetry.mute ? 0 : Math.min(100, (telemetry.volume / 150) * 100)}%`,
-                    }}
-                  />
-                </div>
-                <input
-                  type="range"
-                  aria-label={t("stage.volume")}
-                  min={0}
-                  max={150}
-                  step={1}
-                  value={telemetry.mute ? 0 : Math.round(telemetry.volume)}
-                  onChange={(e) => onSetVolume(Number(e.target.value))}
-                  className="luna-range absolute inset-0 w-full h-full"
+              {/* Seek Track */}
+              <div className="relative w-full h-1.5 rounded-full bg-[var(--color-cinema-track-bg)] overflow-hidden">
+                <div
+                  className="h-full bg-[var(--color-dark-accent)] rounded-full"
+                  style={{ width: `${progressPct}%` }}
                 />
+                {telemetry.duration > 0 &&
+                  chapters.map((ch) => {
+                    const left = formatProgressPercent(ch.time, telemetry.duration);
+                    if (left <= 0.5 || left >= 99.5) return null;
+                    return (
+                      <span
+                        key={ch.index}
+                        aria-hidden="true"
+                        className="absolute top-0 bottom-0 w-[2px] bg-white/55"
+                        style={{ left: `${left}%` }}
+                      />
+                    );
+                  })}
               </div>
-              <span className="luna-telemetry text-[11px] text-[#cbd5e1] w-7 text-right">
-                {telemetry.mute ? "0" : Math.round(telemetry.volume)}
-              </span>
+
+              {/* Scrubber Handle */}
+              <span
+                aria-hidden="true"
+                className="luna-fast-transition absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3 h-3 rounded-full bg-[#f8fafc] shadow-[0_1px_5px_rgba(0,0,0,0.55)] opacity-0 group-hover:opacity-100"
+                style={{ left: `${progressPct}%` }}
+              />
             </div>
+
+            <span className="luna-telemetry text-[#cbd5e1] min-w-[44px] text-right shrink-0">
+              {formatTimecode(telemetry.duration)}
+            </span>
           </div>
 
-          {/* Right: Speed, Audio/Subtitles, Plugin Toolbar Actions, Screenshot, Drawer, Fullscreen */}
-          <div className="relative flex items-center gap-1">
-            {/* Speed Popover */}
-            <div className="relative">
+          {/* Row 2: Balanced Transport & Controls */}
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            {/* Left: Play/Pause + Volume (0..100 slider; >100% keyboard boost shown in amber) */}
+            <div className="flex items-center gap-1.5 shrink-0">
               <Button
                 variant="cinema"
-                size="sm"
-                active={activePopover === "speed" || Math.abs(telemetry.speed - 1) > 0.01}
-                onClick={() => setActivePopover((prev) => (prev === "speed" ? null : "speed"))}
-                aria-label={t("stage.speed")}
-                className="h-8 px-2 luna-telemetry"
+                size="icon"
+                onClick={onTogglePlay}
+                aria-label={telemetry.pause ? t("stage.play") : t("stage.pause")}
+                title={telemetry.pause ? t("stage.play") : t("stage.pause")}
+                className="w-9 h-8 bg-white/12 hover:bg-white/20"
               >
-                <Gauge size={14} strokeWidth={1.75} />
-                <span>{formatSpeed(telemetry.speed)}</span>
+                {telemetry.pause ? (
+                  <Play size={16} strokeWidth={2} className="translate-x-[1px]" />
+                ) : (
+                  <Pause size={16} strokeWidth={2} />
+                )}
               </Button>
 
-              {activePopover === "speed" && (
-                <div className="luna-cinema-popover absolute bottom-11 right-0 w-[132px] p-1.5 flex flex-col gap-0.5 z-50">
-                  {SPEED_OPTIONS.map((spd) => {
-                    const selected = Math.abs(telemetry.speed - spd) < 0.02;
-                    return (
+              <Button
+                variant="cinema"
+                size="icon"
+                onClick={onToggleMute}
+                aria-label={telemetry.mute ? t("stage.unmute") : t("stage.mute")}
+                title={telemetry.mute ? t("stage.unmute") : t("stage.mute")}
+              >
+                {telemetry.mute || telemetry.volume <= 0 ? (
+                  <VolumeX size={16} strokeWidth={1.75} />
+                ) : (
+                  <Volume2 size={16} strokeWidth={1.75} />
+                )}
+              </Button>
+
+              <div className="flex items-center gap-2">
+                <div className="relative w-[76px] h-4 flex items-center">
+                  <div className="w-full h-1 rounded-full bg-[var(--color-cinema-track-bg)] overflow-hidden">
+                    <div
+                      className={cn(
+                        "h-full rounded-full",
+                        isVolumeBoosted ? "bg-[var(--color-dark-warning)]" : "bg-[#f8fafc]"
+                      )}
+                      style={{ width: `${volumeSliderFillPct}%` }}
+                    />
+                  </div>
+                  <input
+                    type="range"
+                    aria-label={t("stage.volume")}
+                    aria-valuetext={`${telemetry.mute ? 0 : Math.round(telemetry.volume)}%`}
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={telemetry.mute ? 0 : Math.min(100, Math.round(telemetry.volume))}
+                    onPointerDown={beginVolumeAdjust}
+                    onPointerUp={endVolumeAdjust}
+                    onBlur={endVolumeAdjust}
+                    onChange={(e) => {
+                      beginVolumeAdjust();
+                      onSetVolume(Number(e.target.value));
+                    }}
+                    className="luna-range absolute inset-0 w-full h-full"
+                  />
+                </div>
+                {showVolumeReadout && (
+                  <span
+                    data-testid="hud-volume-readout"
+                    className={cn(
+                      "luna-telemetry text-[11px] tabular-nums",
+                      isVolumeBoosted
+                        ? "px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-[var(--color-dark-warning)]/18 text-[var(--color-dark-warning)] font-semibold"
+                        : "text-[#cbd5e1] w-8 text-right"
+                    )}
+                  >
+                    {telemetry.mute ? "0%" : `${Math.round(telemetry.volume)}%`}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Right: Grouped controls [Speed|Tracks] | [Plugins] | [Screenshot|Drawer|Fullscreen] */}
+            <div className="relative flex items-center gap-1 min-w-0 shrink">
+              {/* Group 1: Speed & Audio/Subtitles */}
+              <div className="relative shrink-0">
+                <Button
+                  variant="cinema"
+                  size="sm"
+                  active={activePopover === "speed" || Math.abs(telemetry.speed - 1) > 0.01}
+                  onClick={() => setActivePopover((prev) => (prev === "speed" ? null : "speed"))}
+                  aria-label={t("stage.speed")}
+                  className="h-8 px-2 luna-telemetry"
+                >
+                  <Gauge size={14} strokeWidth={1.75} />
+                  <span>{formatSpeed(telemetry.speed)}</span>
+                </Button>
+
+                {activePopover === "speed" && (
+                  <div className="luna-cinema-popover absolute bottom-11 right-0 w-[132px] p-1.5 flex flex-col gap-0.5 z-50">
+                    {SPEED_OPTIONS.map((spd) => {
+                      const selected = Math.abs(telemetry.speed - spd) < 0.02;
+                      return (
+                        <button
+                          key={spd}
+                          type="button"
+                          onClick={() => {
+                            onSetSpeed(spd);
+                            setActivePopover(null);
+                          }}
+                          className={cn(
+                            "w-full flex items-center justify-between px-2.5 py-1.5 rounded-[var(--radius-sm)] text-[12.5px] luna-telemetry cursor-pointer border-0",
+                            selected
+                              ? "bg-white/16 text-[var(--color-dark-accent)]"
+                              : "bg-transparent text-[#f8fafc] hover:bg-white/10"
+                          )}
+                        >
+                          <span>{formatSpeed(spd)}</span>
+                          {selected && <Check size={13} />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div className="relative shrink-0">
+                <Button
+                  variant="cinema"
+                  size="icon"
+                  active={activePopover === "tracks"}
+                  onClick={() => setActivePopover((prev) => (prev === "tracks" ? null : "tracks"))}
+                  aria-label={t("stage.tracks")}
+                  title={t("stage.tracks")}
+                >
+                  <Subtitles size={16} strokeWidth={1.75} />
+                </Button>
+
+                {activePopover === "tracks" && (
+                  <div className="luna-cinema-popover absolute bottom-11 right-0 w-[290px] max-h-[380px] overflow-y-auto luna-scroll p-3 flex flex-col gap-3 z-50">
+                    {/* Audio section */}
+                    <div className="flex flex-col gap-1">
+                      <div className="text-[11.5px] font-medium text-[#94a3b8] px-1">
+                        {t("stage.audioTracks")}
+                      </div>
+                      {audioTracks.length === 0 ? (
+                        <div className="text-[12px] text-[#94a3b8] px-1.5 py-1">
+                          {t("stage.noAudioTracks")}
+                        </div>
+                      ) : (
+                        audioTracks.map((tr) => (
+                          <button
+                            key={`audio-${tr.id}`}
+                            type="button"
+                            onClick={() => onSelectAudioTrack(tr.id)}
+                            className={cn(
+                              "w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-[var(--radius-sm)] text-left text-[12.5px] cursor-pointer border-0",
+                              tr.selected
+                                ? "bg-white/16 text-[var(--color-dark-accent)]"
+                                : "bg-transparent text-[#f8fafc] hover:bg-white/10"
+                            )}
+                          >
+                            <span className="truncate">
+                              {tr.title || t("stage.audioTrackFallback", { id: tr.id })}
+                              {tr.lang ? ` (${tr.lang})` : ""}
+                            </span>
+                            {tr.selected && <Check size={13} className="shrink-0" />}
+                          </button>
+                        ))
+                      )}
+                    </div>
+
+                    {/* Subtitles section */}
+                    <div className="flex flex-col gap-1 pt-2 border-t border-white/12">
+                      <div className="text-[11.5px] font-medium text-[#94a3b8] px-1">
+                        {t("stage.subtitleTracks")}
+                      </div>
                       <button
-                        key={spd}
                         type="button"
-                        onClick={() => {
-                          onSetSpeed(spd);
-                          setActivePopover(null);
-                        }}
+                        onClick={() => onSelectSubtitleTrack("no")}
                         className={cn(
-                          "w-full flex items-center justify-between px-2.5 py-1.5 rounded-[var(--radius-sm)] text-[12.5px] luna-telemetry cursor-pointer border-0",
-                          selected
+                          "w-full flex items-center justify-between px-2 py-1.5 rounded-[var(--radius-sm)] text-left text-[12.5px] cursor-pointer border-0",
+                          subTracks.every((tr) => !tr.selected)
                             ? "bg-white/16 text-[var(--color-dark-accent)]"
                             : "bg-transparent text-[#f8fafc] hover:bg-white/10"
                         )}
                       >
-                        <span>{formatSpeed(spd)}</span>
-                        {selected && <Check size={13} />}
+                        <span>{t("common.off")}</span>
+                        {subTracks.every((tr) => !tr.selected) && <Check size={13} />}
                       </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            {/* Audio & Subtitles Quick Popover */}
-            <div className="relative">
-              <Button
-                variant="cinema"
-                size="icon"
-                active={activePopover === "tracks"}
-                onClick={() => setActivePopover((prev) => (prev === "tracks" ? null : "tracks"))}
-                aria-label={t("stage.tracks")}
-                title={t("stage.tracks")}
-              >
-                <Subtitles size={16} strokeWidth={1.75} />
-              </Button>
-
-              {activePopover === "tracks" && (
-                <div className="luna-cinema-popover absolute bottom-11 right-0 w-[290px] max-h-[380px] overflow-y-auto luna-scroll p-3 flex flex-col gap-3 z-50">
-                  {/* Audio section */}
-                  <div className="flex flex-col gap-1">
-                    <div className="text-[11.5px] font-medium text-[#94a3b8] px-1">
-                      {t("stage.audioTracks")}
-                    </div>
-                    {audioTracks.length === 0 ? (
-                      <div className="text-[12px] text-[#94a3b8] px-1.5 py-1">
-                        {t("stage.noAudioTracks")}
-                      </div>
-                    ) : (
-                      audioTracks.map((tr) => (
+                      {subTracks.map((tr) => (
                         <button
-                          key={`audio-${tr.id}`}
+                          key={`sub-${tr.id}`}
                           type="button"
-                          onClick={() => onSelectAudioTrack(tr.id)}
+                          onClick={() => onSelectSubtitleTrack(tr.id)}
                           className={cn(
                             "w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-[var(--radius-sm)] text-left text-[12.5px] cursor-pointer border-0",
                             tr.selected
@@ -820,183 +1010,162 @@ export function PlaybackStage({
                           )}
                         >
                           <span className="truncate">
-                            {tr.title || `Audio #${tr.id}`}
+                            {tr.title || t("stage.subtitleTrackFallback", { id: tr.id })}
                             {tr.lang ? ` (${tr.lang})` : ""}
                           </span>
                           {tr.selected && <Check size={13} className="shrink-0" />}
                         </button>
-                      ))
-                    )}
-                  </div>
-
-                  {/* Subtitles section */}
-                  <div className="flex flex-col gap-1 pt-2 border-t border-white/12">
-                    <div className="text-[11.5px] font-medium text-[#94a3b8] px-1">
-                      {t("stage.subtitleTracks")}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => onSelectSubtitleTrack("no")}
-                      className={cn(
-                        "w-full flex items-center justify-between px-2 py-1.5 rounded-[var(--radius-sm)] text-left text-[12.5px] cursor-pointer border-0",
-                        subTracks.every((tr) => !tr.selected)
-                          ? "bg-white/16 text-[var(--color-dark-accent)]"
-                          : "bg-transparent text-[#f8fafc] hover:bg-white/10"
-                      )}
-                    >
-                      <span>{t("common.off")}</span>
-                      {subTracks.every((tr) => !tr.selected) && <Check size={13} />}
-                    </button>
-                    {subTracks.map((tr) => (
+                      ))}
                       <button
-                        key={`sub-${tr.id}`}
                         type="button"
-                        onClick={() => onSelectSubtitleTrack(tr.id)}
-                        className={cn(
-                          "w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-[var(--radius-sm)] text-left text-[12.5px] cursor-pointer border-0",
-                          tr.selected
-                            ? "bg-white/16 text-[var(--color-dark-accent)]"
-                            : "bg-transparent text-[#f8fafc] hover:bg-white/10"
-                        )}
+                        onClick={() => {
+                          setActivePopover(null);
+                          onPickSubtitle();
+                        }}
+                        className="mt-1 w-full flex items-center gap-1.5 px-2 py-1.5 rounded-[var(--radius-sm)] text-[12px] text-[var(--color-dark-accent)] hover:bg-white/10 cursor-pointer bg-transparent border-0"
                       >
-                        <span className="truncate">
-                          {tr.title || `Sub #${tr.id}`}
-                          {tr.lang ? ` (${tr.lang})` : ""}
-                        </span>
-                        {tr.selected && <Check size={13} className="shrink-0" />}
+                        <Plus size={13} />
+                        <span>{t("stage.loadSubtitle")}</span>
                       </button>
-                    ))}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActivePopover(null);
-                        onPickSubtitle();
-                      }}
-                      className="mt-1 w-full flex items-center gap-1.5 px-2 py-1.5 rounded-[var(--radius-sm)] text-[12px] text-[var(--color-dark-accent)] hover:bg-white/10 cursor-pointer bg-transparent border-0"
-                    >
-                      <Plus size={13} />
-                      <span>{t("stage.loadSubtitle")}</span>
-                    </button>
-                  </div>
-
-                  {/* Delay & Scale quick adjustments */}
-                  <div className="flex flex-col gap-2 pt-2 border-t border-white/12">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[12px] text-[#cbd5e1]">{t("stage.subDelay")}</span>
-                      <div className="flex items-center gap-1">
-                        <Button variant="cinema" size="sm" onClick={() => onAdjustSubDelay(-0.1)}>
-                          -0.1s
-                        </Button>
-                        <button
-                          type="button"
-                          onClick={onResetSubDelay}
-                          className="luna-telemetry px-1.5 py-0.5 text-[#f8fafc] bg-white/8 rounded-[var(--radius-xs)] cursor-pointer border-0 min-w-[54px] text-center"
-                        >
-                          {formatOffsetSeconds(telemetry.sub_delay)}
-                        </button>
-                        <Button variant="cinema" size="sm" onClick={() => onAdjustSubDelay(0.1)}>
-                          +0.1s
-                        </Button>
-                      </div>
                     </div>
 
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[12px] text-[#cbd5e1]">{t("stage.subScale")}</span>
-                      <div className="flex items-center gap-1">
-                        <Button variant="cinema" size="sm" onClick={() => onAdjustSubScale(-0.1)}>
-                          -
-                        </Button>
-                        <button
-                          type="button"
-                          onClick={onResetSubScale}
-                          className="luna-telemetry px-1.5 py-0.5 text-[#f8fafc] bg-white/8 rounded-[var(--radius-xs)] cursor-pointer border-0 min-w-[54px] text-center"
-                        >
-                          {telemetry.sub_scale.toFixed(2)}x
-                        </button>
-                        <Button variant="cinema" size="sm" onClick={() => onAdjustSubScale(0.1)}>
-                          +
-                        </Button>
+                    {/* Delay & Scale quick adjustments */}
+                    <div className="flex flex-col gap-2 pt-2 border-t border-white/12">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[12px] text-[#cbd5e1]">{t("stage.subDelay")}</span>
+                        <div className="flex items-center gap-1">
+                          <Button variant="cinema" size="sm" onClick={() => onAdjustSubDelay(-0.1)}>
+                            -0.1s
+                          </Button>
+                          <button
+                            type="button"
+                            onClick={onResetSubDelay}
+                            className="luna-telemetry px-1.5 py-0.5 text-[#f8fafc] bg-white/8 rounded-[var(--radius-xs)] cursor-pointer border-0 min-w-[54px] text-center"
+                          >
+                            {formatOffsetSeconds(telemetry.sub_delay)}
+                          </button>
+                          <Button variant="cinema" size="sm" onClick={() => onAdjustSubDelay(0.1)}>
+                            +0.1s
+                          </Button>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[12px] text-[#cbd5e1]">{t("stage.subScale")}</span>
+                        <div className="flex items-center gap-1">
+                          <Button variant="cinema" size="sm" onClick={() => onAdjustSubScale(-0.1)}>
+                            -
+                          </Button>
+                          <button
+                            type="button"
+                            onClick={onResetSubScale}
+                            className="luna-telemetry px-1.5 py-0.5 text-[#f8fafc] bg-white/8 rounded-[var(--radius-xs)] cursor-pointer border-0 min-w-[54px] text-center"
+                          >
+                            {telemetry.sub_scale.toFixed(2)}x
+                          </button>
+                          <Button variant="cinema" size="sm" onClick={() => onAdjustSubScale(0.1)}>
+                            +
+                          </Button>
+                        </div>
                       </div>
                     </div>
                   </div>
-                </div>
+                )}
+              </div>
+
+              {/* Group 2: Plugin toolbar-action slots */}
+              {toolbarSlots.length > 0 && (
+                <>
+                  <span aria-hidden="true" className="w-[1px] h-4 bg-white/14 mx-0.5 shrink-0" />
+                  {toolbarSlots.map((slot) => {
+                    const label = resolveSlotLabel(slot);
+                    const isDrawerSelected =
+                      drawerOpen &&
+                      (activeDrawerTab === slot.pluginId ||
+                        activePluginDrawerSlot?.pluginId === slot.pluginId);
+                    const isSlotActive =
+                      slot.active !== undefined ? Boolean(slot.active) : isDrawerSelected;
+                    return (
+                      <Button
+                        key={slot.id}
+                        variant="cinema"
+                        size="icon"
+                        active={isSlotActive}
+                        aria-pressed={slot.active !== undefined ? Boolean(slot.active) : undefined}
+                        onClick={() => {
+                          if (slot.onClick) {
+                            void slot.onClick();
+                          } else {
+                            const matching = inspectorSlots.find(
+                              (s) => s.pluginId === slot.pluginId
+                            );
+                            onSetDrawerTab(matching ? matching.id : slot.pluginId);
+                            onSetDrawerOpen(true);
+                          }
+                        }}
+                        aria-label={label}
+                        title={label}
+                        className="relative shrink-0"
+                      >
+                        <PluginSlotIcon name={slot.icon} size={15} />
+                        {(slot.badge || slot.active) && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[var(--color-dark-accent)]"
+                          />
+                        )}
+                      </Button>
+                    );
+                  })}
+                </>
               )}
+
+              {/* Group 3: Screenshot | Drawer | Fullscreen */}
+              <span aria-hidden="true" className="w-[1px] h-4 bg-white/14 mx-0.5 shrink-0" />
+
+              <Button
+                variant="cinema"
+                size="icon"
+                onClick={onScreenshot}
+                aria-label={t("stage.screenshot")}
+                title={t("stage.screenshot")}
+                className="shrink-0"
+              >
+                <Camera size={15} strokeWidth={1.75} />
+              </Button>
+
+              <Button
+                variant="cinema"
+                size="icon"
+                active={drawerOpen}
+                onClick={() => onSetDrawerOpen(!drawerOpen)}
+                aria-label={t("stage.drawer")}
+                title={t("stage.drawer")}
+                className="shrink-0"
+              >
+                <PanelRight size={15} strokeWidth={1.75} />
+              </Button>
+
+              <Button
+                variant="cinema"
+                size="icon"
+                onClick={onToggleFullscreen}
+                aria-label={fullscreen ? t("stage.exitFullscreen") : t("stage.fullscreen")}
+                title={fullscreen ? t("stage.exitFullscreen") : t("stage.fullscreen")}
+                className="shrink-0"
+              >
+                {fullscreen ? (
+                  <Minimize2 size={15} strokeWidth={1.75} />
+                ) : (
+                  <Maximize2 size={15} strokeWidth={1.75} />
+                )}
+              </Button>
             </div>
-
-            {/* Plugin toolbar-action slots */}
-            {toolbarSlots.map((slot) => {
-              const label = resolveSlotLabel(slot);
-              const isSlotActive =
-                drawerOpen &&
-                (activeDrawerTab === slot.pluginId ||
-                  activePluginDrawerSlot?.pluginId === slot.pluginId);
-              return (
-                <Button
-                  key={slot.id}
-                  variant="cinema"
-                  size="icon"
-                  active={isSlotActive}
-                  onClick={() => {
-                    if (slot.onClick) {
-                      void slot.onClick();
-                    } else {
-                      const matching = inspectorSlots.find((s) => s.pluginId === slot.pluginId);
-                      onSetDrawerTab(matching ? matching.id : slot.pluginId);
-                      onSetDrawerOpen(true);
-                    }
-                  }}
-                  aria-label={label}
-                  title={label}
-                  className="relative"
-                >
-                  <PluginSlotIcon name={slot.icon} size={15} />
-                  {slot.badge && (
-                    <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-[var(--color-dark-accent)]" />
-                  )}
-                </Button>
-              );
-            })}
-
-            <Button
-              variant="cinema"
-              size="icon"
-              onClick={onScreenshot}
-              aria-label={t("stage.screenshot")}
-              title={t("stage.screenshot")}
-            >
-              <Camera size={15} strokeWidth={1.75} />
-            </Button>
-
-            <Button
-              variant="cinema"
-              size="icon"
-              active={drawerOpen}
-              onClick={() => onSetDrawerOpen(!drawerOpen)}
-              aria-label={t("stage.drawer")}
-              title={t("stage.drawer")}
-            >
-              <PanelRight size={15} strokeWidth={1.75} />
-            </Button>
-
-            <Button
-              variant="cinema"
-              size="icon"
-              onClick={onToggleFullscreen}
-              aria-label={fullscreen ? t("stage.exitFullscreen") : t("stage.fullscreen")}
-              title={fullscreen ? t("stage.exitFullscreen") : t("stage.fullscreen")}
-            >
-              {fullscreen ? (
-                <Minimize2 size={15} strokeWidth={1.75} />
-              ) : (
-                <Maximize2 size={15} strokeWidth={1.75} />
-              )}
-            </Button>
           </div>
-        </div>
         </div>
       </div>
 
-      {/* Right-Side Slide-Over Glass Inspector Drawer (300px wide, mounted on demand for reliable WKWebView backdrop compositing) */}
+      {/* Right-Side Slide-Over Glass Inspector Drawer (320px via CSS var, single-row tab strip) */}
       {drawerOpen && (
         <aside
           data-testid="inspector-drawer"
@@ -1005,117 +1174,223 @@ export function PlaybackStage({
           onMouseLeave={() => setIsHoveringHud(false)}
           className={cn(
             drawerGlassClass,
-            "luna-drawer-enter fixed top-[56px] right-[16px] bottom-[16px] w-[300px] z-35 flex flex-col overflow-hidden"
+            "luna-drawer-enter fixed top-[56px] right-[var(--luna-drawer-gap)] bottom-[var(--luna-drawer-gap)] w-[var(--luna-drawer-w)] z-35 flex flex-col overflow-hidden"
           )}
         >
-        {/* Top Wrapped Compact Tab Strip */}
-        <div className="flex items-start justify-between gap-1.5 p-2.5 border-b border-white/12">
-          <div
-            role="tablist"
-            aria-label={t("stage.drawer")}
-            className="flex-1 flex flex-wrap items-center gap-1 min-w-0"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeDrawerTab === "tracks"}
-              onClick={() => onSetDrawerTab("tracks")}
-              className={cn(
-                "px-2 py-1 rounded-[var(--radius-sm)] text-[11.5px] font-medium leading-[1.25] whitespace-nowrap cursor-pointer border-0 focus-visible:outline-2 focus-visible:outline-[var(--color-dark-accent)]",
-                activeDrawerTab === "tracks"
-                  ? "bg-white/18 text-[#f8fafc]"
-                  : "bg-transparent text-[#cbd5e1] hover:bg-white/8"
-              )}
+          {/* Single-Row Compact Tab Strip: Core text tabs + Plugin icon buttons with tooltips */}
+          <div className="flex items-center justify-between gap-1.5 px-2.5 py-2 border-b border-white/12">
+            <div
+              role="tablist"
+              aria-label={t("stage.drawer")}
+              onKeyDown={handleDrawerTabKeyDown}
+              className="flex-1 flex items-center gap-1 min-w-0 flex-nowrap overflow-hidden"
             >
-              {t("drawer.tracks")}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeDrawerTab === "playlist"}
-              onClick={() => onSetDrawerTab("playlist")}
-              className={cn(
-                "px-2 py-1 rounded-[var(--radius-sm)] text-[11.5px] font-medium leading-[1.25] whitespace-nowrap cursor-pointer border-0 focus-visible:outline-2 focus-visible:outline-[var(--color-dark-accent)]",
-                activeDrawerTab === "playlist"
-                  ? "bg-white/18 text-[#f8fafc]"
-                  : "bg-transparent text-[#cbd5e1] hover:bg-white/8"
-              )}
-            >
-              {t("drawer.playlist")}
-            </button>
-            {inspectorSlots.map((slot) => {
-              const isSelected = activePluginDrawerSlot?.id === slot.id;
-              return (
-                <button
-                  key={slot.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={isSelected}
-                  onClick={() => onSetDrawerTab(slot.id)}
-                  className={cn(
-                    "px-2 py-1 rounded-[var(--radius-sm)] text-[11.5px] font-medium leading-[1.25] whitespace-nowrap cursor-pointer border-0 flex items-center gap-1 focus-visible:outline-2 focus-visible:outline-[var(--color-dark-accent)]",
-                    isSelected
-                      ? "bg-white/18 text-[#f8fafc]"
-                      : "bg-transparent text-[#cbd5e1] hover:bg-white/8"
-                  )}
-                >
-                  <span>{resolveSlotLabel(slot)}</span>
-                  {slot.badge && (
-                    <span className="luna-telemetry text-[10px] px-1 rounded bg-white/15 text-[var(--color-dark-accent)]">
-                      {slot.badge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-          <Button
-            variant="cinema"
-            size="icon"
-            onClick={() => onSetDrawerOpen(false)}
-            aria-label={t("drawer.close")}
-            className="h-7 w-7 shrink-0"
-          >
-            <X size={14} />
-          </Button>
-        </div>
+              <button
+                ref={(el) => {
+                  tabRefs.current.set("tracks", el);
+                }}
+                id="drawer-tab-tracks"
+                type="button"
+                role="tab"
+                tabIndex={resolvedDrawerTabId === "tracks" ? 0 : -1}
+                aria-selected={resolvedDrawerTabId === "tracks"}
+                aria-controls="drawer-panel-tracks"
+                onClick={() => onSetDrawerTab("tracks")}
+                className={cn(
+                  "px-2.5 py-1 rounded-[var(--radius-sm)] text-[12px] font-medium leading-[1.25] whitespace-nowrap cursor-pointer border-0 shrink-0 focus-visible:outline-2 focus-visible:outline-[var(--color-dark-accent)]",
+                  resolvedDrawerTabId === "tracks"
+                    ? "bg-white/18 text-[#f8fafc]"
+                    : "bg-transparent text-[#cbd5e1] hover:bg-white/8"
+                )}
+              >
+                {t("drawer.tracks")}
+              </button>
+              <button
+                ref={(el) => {
+                  tabRefs.current.set("playlist", el);
+                }}
+                id="drawer-tab-playlist"
+                type="button"
+                role="tab"
+                tabIndex={resolvedDrawerTabId === "playlist" ? 0 : -1}
+                aria-selected={resolvedDrawerTabId === "playlist"}
+                aria-controls="drawer-panel-playlist"
+                onClick={() => onSetDrawerTab("playlist")}
+                className={cn(
+                  "px-2.5 py-1 rounded-[var(--radius-sm)] text-[12px] font-medium leading-[1.25] whitespace-nowrap cursor-pointer border-0 shrink-0 focus-visible:outline-2 focus-visible:outline-[var(--color-dark-accent)]",
+                  resolvedDrawerTabId === "playlist"
+                    ? "bg-white/18 text-[#f8fafc]"
+                    : "bg-transparent text-[#cbd5e1] hover:bg-white/8"
+                )}
+              >
+                {t("drawer.playlist")}
+              </button>
 
-        {/* Drawer Body */}
-        <div className="flex-1 overflow-y-auto luna-scroll p-3.5">
-          {activeDrawerTab === "tracks" && (
-            <div className="flex flex-col gap-4">
-              {/* Video Track Summary */}
-              <div className="flex flex-col gap-1.5">
-                <h3 className="m-0 text-[12px] font-medium text-[#94a3b8]">
-                  {t("drawer.videoTrack")}
-                </h3>
-                {videoTracks.map((tr) => (
-                  <div
-                    key={`v-${tr.id}`}
-                    className="px-2.5 py-2 rounded-[var(--radius-sm)] bg-white/6 text-[12.5px] text-[#f8fafc] flex flex-col gap-0.5"
+              {inspectorSlots.length > 0 && (
+                <span aria-hidden="true" className="w-[1px] h-4 bg-white/14 mx-0.5 shrink-0" />
+              )}
+
+              {inspectorSlots.map((slot) => {
+                const isSelected = activePluginDrawerSlot?.id === slot.id;
+                const label = resolveSlotLabel(slot);
+                return (
+                  <button
+                    key={slot.id}
+                    ref={(el) => {
+                      tabRefs.current.set(slot.id, el);
+                    }}
+                    id={`drawer-tab-${slot.id}`}
+                    type="button"
+                    role="tab"
+                    tabIndex={isSelected ? 0 : -1}
+                    aria-selected={isSelected}
+                    aria-controls={`drawer-panel-${slot.id}`}
+                    aria-label={label}
+                    title={label}
+                    onClick={() => onSetDrawerTab(slot.id)}
+                    className={cn(
+                      "relative h-7 w-7 rounded-[var(--radius-sm)] flex items-center justify-center cursor-pointer border-0 shrink-0 focus-visible:outline-2 focus-visible:outline-[var(--color-dark-accent)]",
+                      isSelected
+                        ? "bg-white/18 text-[var(--color-dark-accent)]"
+                        : "bg-transparent text-[#cbd5e1] hover:bg-white/10 hover:text-[#f8fafc]"
+                    )}
                   >
-                    <span className="font-medium truncate">{tr.title || `Video #${tr.id}`}</span>
-                    <span className="luna-telemetry text-[11.5px] text-[#94a3b8]">
-                      {telemetry.video_width}x{telemetry.video_height} / {telemetry.current_vo} (
-                      {telemetry.hwdec_current || "sw"})
-                    </span>
-                  </div>
-                ))}
-              </div>
+                    <PluginSlotIcon name={slot.icon} size={15} />
+                    {slot.badge && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[var(--color-dark-accent)]"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+            <Button
+              variant="cinema"
+              size="icon"
+              onClick={() => onSetDrawerOpen(false)}
+              aria-label={t("drawer.close")}
+              className="h-7 w-7 shrink-0"
+            >
+              <X size={14} />
+            </Button>
+          </div>
 
-              {/* Audio Tracks */}
-              <div className="flex flex-col gap-1">
-                <h3 className="m-0 text-[12px] font-medium text-[#94a3b8]">
-                  {t("drawer.audioTrack")}
-                </h3>
-                {audioTracks.length === 0 ? (
-                  <div className="text-[12px] text-[#94a3b8]">{t("stage.noAudioTracks")}</div>
-                ) : (
-                  audioTracks.map((tr) => (
+          {/* Drawer Body with accessible tabpanel role */}
+          <div
+            role="tabpanel"
+            id={`drawer-panel-${resolvedDrawerTabId}`}
+            aria-labelledby={`drawer-tab-${resolvedDrawerTabId}`}
+            className="flex-1 overflow-y-auto luna-scroll p-3.5"
+          >
+            {resolvedDrawerTabId === "tracks" && (
+              <div className="flex flex-col gap-4">
+                {/* Video Track Summary: clean 2-row key-value metadata */}
+                <div className="flex flex-col gap-1.5">
+                  <h3 className="m-0 text-[12px] font-medium text-[#94a3b8]">
+                    {t("drawer.videoTrack")}
+                  </h3>
+                  {videoTracks.map((tr) => (
+                    <div
+                      key={`v-${tr.id}`}
+                      className="px-3 py-2.5 rounded-[var(--radius-sm)] bg-white/6 text-[12.5px] text-[#f8fafc] flex flex-col gap-2"
+                    >
+                      <span className="font-medium truncate">
+                        {tr.title || t("stage.videoTrackFallback", { id: tr.id })}
+                      </span>
+                      <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11.5px]">
+                        <div className="flex flex-col gap-0.5 min-w-0">
+                          <span className="text-[10.5px] text-[#94a3b8]">
+                            {t("drawer.metaResolution")}
+                          </span>
+                          <span className="luna-telemetry text-[#f8fafc] truncate">
+                            {telemetry.video_width}x{telemetry.video_height}
+                          </span>
+                        </div>
+                        <div className="flex flex-col gap-0.5 min-w-0">
+                          <span className="text-[10.5px] text-[#94a3b8]">
+                            {t("drawer.metaRenderer")}
+                          </span>
+                          <span className="luna-telemetry text-[#f8fafc] truncate">
+                            {telemetry.current_vo || "-"}
+                          </span>
+                        </div>
+                        <div className="col-span-2 flex items-center justify-between gap-2 pt-1.5 border-t border-white/8">
+                          <span className="text-[10.5px] text-[#94a3b8]">
+                            {t("drawer.metaHwdec")}
+                          </span>
+                          <span className="luna-telemetry text-[#cbd5e1] truncate">
+                            {telemetry.hwdec_current || t("drawer.hwdecSoftware")}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Audio Tracks */}
+                <div className="flex flex-col gap-1">
+                  <h3 className="m-0 text-[12px] font-medium text-[#94a3b8]">
+                    {t("drawer.audioTrack")}
+                  </h3>
+                  {audioTracks.length === 0 ? (
+                    <div className="text-[12px] text-[#94a3b8]">{t("stage.noAudioTracks")}</div>
+                  ) : (
+                    audioTracks.map((tr) => (
+                      <button
+                        key={`da-${tr.id}`}
+                        type="button"
+                        onClick={() => onSelectAudioTrack(tr.id)}
+                        className={cn(
+                          "w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-sm)] text-left text-[12.5px] cursor-pointer border-0",
+                          tr.selected
+                            ? "bg-white/16 text-[var(--color-dark-accent)]"
+                            : "bg-white/4 text-[#f8fafc] hover:bg-white/10"
+                        )}
+                      >
+                        <span className="truncate">
+                          {tr.title || t("stage.audioTrackFallback", { id: tr.id })}
+                          {tr.lang ? ` (${tr.lang})` : ""}
+                        </span>
+                        {tr.selected && <Check size={13} className="shrink-0" />}
+                      </button>
+                    ))
+                  )}
+                </div>
+
+                {/* Subtitle Tracks */}
+                <div className="flex flex-col gap-1">
+                  <div className="flex items-center justify-between">
+                    <h3 className="m-0 text-[12px] font-medium text-[#94a3b8]">
+                      {t("drawer.subtitleTrack")}
+                    </h3>
                     <button
-                      key={`da-${tr.id}`}
                       type="button"
-                      onClick={() => onSelectAudioTrack(tr.id)}
+                      onClick={onPickSubtitle}
+                      className="text-[11.5px] text-[var(--color-dark-accent)] hover:underline cursor-pointer bg-transparent border-0 p-0"
+                    >
+                      + {t("common.external")}
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onSelectSubtitleTrack("no")}
+                    className={cn(
+                      "w-full flex items-center justify-between px-2.5 py-2 rounded-[var(--radius-sm)] text-left text-[12.5px] cursor-pointer border-0",
+                      subTracks.every((tr) => !tr.selected)
+                        ? "bg-white/16 text-[var(--color-dark-accent)]"
+                        : "bg-white/4 text-[#f8fafc] hover:bg-white/10"
+                    )}
+                  >
+                    <span>{t("common.off")}</span>
+                    {subTracks.every((tr) => !tr.selected) && <Check size={13} />}
+                  </button>
+                  {subTracks.map((tr) => (
+                    <button
+                      key={`ds-${tr.id}`}
+                      type="button"
+                      onClick={() => onSelectSubtitleTrack(tr.id)}
                       className={cn(
                         "w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-sm)] text-left text-[12.5px] cursor-pointer border-0",
                         tr.selected
@@ -1124,147 +1399,121 @@ export function PlaybackStage({
                       )}
                     >
                       <span className="truncate">
-                        {tr.title || `Audio #${tr.id}`}
+                        {tr.title || t("stage.subtitleTrackFallback", { id: tr.id })}
                         {tr.lang ? ` (${tr.lang})` : ""}
                       </span>
                       {tr.selected && <Check size={13} className="shrink-0" />}
                     </button>
-                  ))
-                )}
-              </div>
-
-              {/* Subtitle Tracks */}
-              <div className="flex flex-col gap-1">
-                <div className="flex items-center justify-between">
-                  <h3 className="m-0 text-[12px] font-medium text-[#94a3b8]">
-                    {t("drawer.subtitleTrack")}
-                  </h3>
-                  <button
-                    type="button"
-                    onClick={onPickSubtitle}
-                    className="text-[11.5px] text-[var(--color-dark-accent)] hover:underline cursor-pointer bg-transparent border-0 p-0"
-                  >
-                    + {t("common.external")}
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onSelectSubtitleTrack("no")}
-                  className={cn(
-                    "w-full flex items-center justify-between px-2.5 py-2 rounded-[var(--radius-sm)] text-left text-[12.5px] cursor-pointer border-0",
-                    subTracks.every((tr) => !tr.selected)
-                      ? "bg-white/16 text-[var(--color-dark-accent)]"
-                      : "bg-white/4 text-[#f8fafc] hover:bg-white/10"
-                  )}
-                >
-                  <span>{t("common.off")}</span>
-                  {subTracks.every((tr) => !tr.selected) && <Check size={13} />}
-                </button>
-                {subTracks.map((tr) => (
-                  <button
-                    key={`ds-${tr.id}`}
-                    type="button"
-                    onClick={() => onSelectSubtitleTrack(tr.id)}
-                    className={cn(
-                      "w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-sm)] text-left text-[12.5px] cursor-pointer border-0",
-                      tr.selected
-                        ? "bg-white/16 text-[var(--color-dark-accent)]"
-                        : "bg-white/4 text-[#f8fafc] hover:bg-white/10"
-                    )}
-                  >
-                    <span className="truncate">
-                      {tr.title || `Sub #${tr.id}`}
-                      {tr.lang ? ` (${tr.lang})` : ""}
-                    </span>
-                    {tr.selected && <Check size={13} className="shrink-0" />}
-                  </button>
-                ))}
-              </div>
-
-              {/* Chapters */}
-              {chapters.length > 0 && (
-                <div className="flex flex-col gap-1">
-                  <h3 className="m-0 text-[12px] font-medium text-[#94a3b8]">
-                    {t("drawer.chapters")}
-                  </h3>
-                  {chapters.map((ch) => (
-                    <button
-                      key={`ch-${ch.index}`}
-                      type="button"
-                      onClick={() => onSeekTo(ch.time)}
-                      className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[var(--radius-sm)] text-left text-[12.5px] bg-white/4 text-[#f8fafc] hover:bg-white/10 cursor-pointer border-0"
-                    >
-                      <span className="truncate">{ch.title}</span>
-                      <span className="luna-telemetry text-[11.5px] text-[#94a3b8] shrink-0">
-                        {formatTimecode(ch.time)}
-                      </span>
-                    </button>
                   ))}
                 </div>
-              )}
-            </div>
-          )}
 
-          {activeDrawerTab === "playlist" && (
-            <div className="flex flex-col gap-3">
-              <div className="flex items-center justify-between gap-2">
-                <Button variant="cinema" size="sm" onClick={onAddPlaylistFile} className="bg-white/10">
-                  <FolderPlus size={13} />
-                  <span>{t("drawer.playlistAdd")}</span>
-                </Button>
-                {playlist.items.length > 0 && (
-                  <Button variant="cinema" size="sm" onClick={onClearPlaylist}>
-                    <Trash2 size={13} />
-                    <span>{t("drawer.playlistClear")}</span>
-                  </Button>
+                {/* Chapters */}
+                {chapters.length > 0 && (
+                  <div className="flex flex-col gap-1">
+                    <h3 className="m-0 text-[12px] font-medium text-[#94a3b8]">
+                      {t("drawer.chapters")}
+                    </h3>
+                    {chapters.map((ch) => (
+                      <button
+                        key={`ch-${ch.index}`}
+                        type="button"
+                        onClick={() => onSeekTo(ch.time)}
+                        className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[var(--radius-sm)] text-left text-[12.5px] bg-white/4 text-[#f8fafc] hover:bg-white/10 cursor-pointer border-0"
+                      >
+                        <span className="truncate">{ch.title}</span>
+                        <span className="luna-telemetry text-[11.5px] text-[#94a3b8] shrink-0">
+                          {formatTimecode(ch.time)}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
                 )}
               </div>
+            )}
 
-              {playlist.items.length === 0 ? (
-                <div className="py-8 text-center text-[12.5px] text-[#94a3b8] flex flex-col items-center gap-2">
-                  <ListVideo size={20} strokeWidth={1.5} />
-                  <span>{t("drawer.playlistEmpty")}</span>
+            {resolvedDrawerTabId === "playlist" && (
+              <div className="flex flex-col gap-3">
+                <div className="flex items-center justify-between gap-2">
+                  <Button
+                    variant="cinema"
+                    size="sm"
+                    onClick={onAddPlaylistFile}
+                    className="bg-white/10"
+                  >
+                    <FolderPlus size={13} />
+                    <span>{t("drawer.playlistAdd")}</span>
+                  </Button>
+                  {playlist.items.length > 0 && (
+                    <Button variant="cinema" size="sm" onClick={onClearPlaylist}>
+                      <Trash2 size={13} />
+                      <span>{t("drawer.playlistClear")}</span>
+                    </Button>
+                  )}
                 </div>
-              ) : (
-                <ul className="m-0 p-0 list-none flex flex-col gap-1">
-                  {playlist.items.map((item, idx) => {
-                    const active = playlist.current_index === idx || item.path === telemetry.path;
-                    return (
-                      <li key={`${item.path}-${idx}`}>
-                        <button
-                          type="button"
-                          onClick={() => onPlayPlaylistIndex(idx)}
-                          className={cn(
-                            "w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-sm)] text-left text-[12.5px] cursor-pointer border-0",
-                            active
-                              ? "bg-white/16 text-[var(--color-dark-accent)]"
-                              : "bg-white/4 text-[#f8fafc] hover:bg-white/10"
-                          )}
-                        >
-                          <span className="truncate">{item.title}</span>
-                          {item.duration ? (
-                            <span className="luna-telemetry text-[11.5px] text-[#94a3b8] shrink-0">
-                              {formatTimecode(item.duration)}
-                            </span>
-                          ) : null}
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </div>
-          )}
 
-          {activePluginDrawerSlot && (
-            <PluginSlotMount
-              slot={activePluginDrawerSlot}
-              locale={locale}
-              theme="dark"
-              onBadgeChange={onSlotBadgeChange}
-            />
-          )}
-        </div>
+                {playlist.items.length === 0 ? (
+                  <div className="py-8 text-center text-[12.5px] text-[#94a3b8] flex flex-col items-center gap-2">
+                    <ListVideo size={20} strokeWidth={1.5} />
+                    <span>{t("drawer.playlistEmpty")}</span>
+                  </div>
+                ) : (
+                  <ul className="m-0 p-0 list-none flex flex-col gap-1">
+                    {playlist.items.map((item, idx) => {
+                      const active =
+                        playlist.current_index === idx || item.path === telemetry.path;
+                      return (
+                        <li key={`${item.path}-${idx}`}>
+                          <button
+                            type="button"
+                            onClick={() => onPlayPlaylistIndex(idx)}
+                            className={cn(
+                              "w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-sm)] text-left text-[12.5px] cursor-pointer border-0",
+                              active
+                                ? "bg-white/16 text-[var(--color-dark-accent)]"
+                                : "bg-white/4 text-[#f8fafc] hover:bg-white/10"
+                            )}
+                          >
+                            <span className="truncate">{item.title}</span>
+                            {item.duration ? (
+                              <span className="luna-telemetry text-[11.5px] text-[#94a3b8] shrink-0">
+                                {formatTimecode(item.duration)}
+                              </span>
+                            ) : null}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            )}
+
+            {activePluginDrawerSlot && (
+              <div className="flex flex-col gap-3">
+                <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="text-[var(--color-dark-accent)] shrink-0">
+                      <PluginSlotIcon name={activePluginDrawerSlot.icon} size={14} />
+                    </span>
+                    <span className="text-[13px] font-semibold text-[#f8fafc] truncate">
+                      {resolveSlotLabel(activePluginDrawerSlot)}
+                    </span>
+                  </div>
+                  {activePluginDrawerSlot.badge && (
+                    <span className="luna-telemetry text-[10.5px] px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-white/12 text-[var(--color-dark-accent)] shrink-0">
+                      {activePluginDrawerSlot.badge}
+                    </span>
+                  )}
+                </div>
+                <PluginSlotMount
+                  slot={activePluginDrawerSlot}
+                  locale={locale}
+                  theme="dark"
+                  onBadgeChange={onSlotBadgeChange}
+                />
+              </div>
+            )}
+          </div>
         </aside>
       )}
     </div>

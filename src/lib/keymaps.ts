@@ -300,6 +300,30 @@ export function getKeymapBindings(preset: KeymapPresetId): KeyBindingSpec[] {
   return preset === "potplayer" ? POTPLAYER_BINDINGS : IINA_BINDINGS;
 }
 
+const MAC_KEY_TOKENS: Record<string, string> = {
+  Space: "\u2423",
+  Enter: "\u21a9",
+  Left: "\u2190",
+  Right: "\u2192",
+  Up: "\u2191",
+  Down: "\u2193",
+  Shift: "\u21e7",
+  Alt: "\u2325",
+  Ctrl: "\u2318",
+  "Cmd/Ctrl": "\u2318",
+};
+
+export function formatDisplayKey(
+  displayKey: string,
+  os: "macos" | "windows" | "linux"
+): string {
+  if (os !== "macos") {
+    return displayKey.replace("Cmd/Ctrl", "Ctrl");
+  }
+  const parts = displayKey.split(" + ").map((token) => MAC_KEY_TOKENS[token] ?? token);
+  return parts.join(" ");
+}
+
 export function isEditableTarget(target: EventTarget | null | undefined): boolean {
   if (!target || typeof target !== "object") return false;
   const el = target as HTMLElement;

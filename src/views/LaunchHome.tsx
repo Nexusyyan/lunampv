@@ -12,40 +12,39 @@ import {
   Trash2,
 } from "lucide-react";
 import { BrandLogo } from "../components/BrandLogo";
-import { Button } from "../components/ui/Button";
 import {
   PluginSlotIcon,
   PluginSlotMount,
-  resolveSlotDescription,
   resolveSlotLabel,
 } from "../components/PluginSlotHost";
+import { Button } from "../components/ui/Button";
 import { WindowControls } from "../components/WindowControls";
 import { cn } from "../lib/cn";
 import { formatProgressPercent, formatTimecode } from "../lib/format";
 import { useI18n } from "../lib/i18n";
-import { isTauriRuntime } from "../lib/ipc";
 import { useTheme } from "../lib/theme";
-import type { HistoryEntry, KeymapPresetId, PlatformInfo } from "../types/ipc";
+import type { HistoryEntry, PlatformInfo } from "../types/ipc";
 import type { RegisteredPluginSlot } from "../types/plugin";
+import type { SettingsTabId } from "./SettingsModal";
 
 interface LaunchHomeProps {
   platform: PlatformInfo;
-  keymapPreset: KeymapPresetId;
   history: HistoryEntry[];
   pluginSlots: RegisteredPluginSlot[];
+  nativeDragOver?: boolean;
   onPickFile: () => void;
   onOpenFile: (path: string, startTime?: number) => void;
   onOpenUrl: (url: string) => void;
   onClearHistory: () => void;
-  onOpenSettings: (tab?: "general" | "plugins" | "keymaps") => void;
+  onOpenSettings: (tab?: SettingsTabId) => void;
   onInvokePluginSlot: (slot: RegisteredPluginSlot) => void;
 }
 
 export function LaunchHome({
   platform,
-  keymapPreset,
   history,
   pluginSlots,
+  nativeDragOver = false,
   onPickFile,
   onOpenFile,
   onOpenUrl,
@@ -53,11 +52,17 @@ export function LaunchHome({
   onOpenSettings,
   onInvokePluginSlot,
 }: LaunchHomeProps) {
-  const { t, locale, toggleLocale } = useI18n();
+  const { t, locale } = useI18n();
   const { resolved: theme, toggleTheme } = useTheme();
   const [isDragOver, setIsDragOver] = useState(false);
   const [showUrlBar, setShowUrlBar] = useState(false);
   const [urlInput, setUrlInput] = useState("");
+
+  const dragActive = isDragOver || nativeDragOver;
+  const settingsTooltip =
+    platform.os === "macos"
+      ? `${t("titlebar.settings")} \u2318,`
+      : `${t("titlebar.settings")} Ctrl+,`;
 
   const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -81,7 +86,8 @@ export function LaunchHome({
       }
       return;
     }
-    const text = event.dataTransfer.getData("text/uri-list") || event.dataTransfer.getData("text/plain");
+    const text =
+      event.dataTransfer.getData("text/uri-list") || event.dataTransfer.getData("text/plain");
     if (text && (text.startsWith("http://") || text.startsWith("https://"))) {
       onOpenUrl(text.trim());
     }
@@ -96,6 +102,8 @@ export function LaunchHome({
     setShowUrlBar(false);
   };
 
+  const hasPluginSlots = pluginSlots.length > 0;
+
   return (
     <div
       className="luna-desktop-shell flex flex-col w-full h-full overflow-hidden"
@@ -108,7 +116,7 @@ export function LaunchHome({
         data-tauri-drag-region
         className={cn(
           "h-[44px] shrink-0 flex items-center justify-between pr-3 border-b border-[var(--luna-border)]",
-          platform.os === "macos" ? "pl-[76px]" : "pl-4"
+          platform.os === "macos" ? "pl-[92px]" : "pl-4"
         )}
       >
         <div className="flex items-center gap-2 pointer-events-none">
@@ -121,39 +129,25 @@ export function LaunchHome({
         <div className="flex items-center gap-1" data-tauri-drag-region="false">
           <Button
             variant="ghost"
-            size="sm"
-            onClick={() => onOpenSettings("plugins")}
-            aria-label={t("titlebar.plugins")}
-          >
-            <Puzzle size={14} strokeWidth={1.75} />
-            <span>{t("titlebar.plugins")}</span>
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => onOpenSettings("general")}
-            aria-label={t("titlebar.settings")}
-          >
-            <Settings size={14} strokeWidth={1.75} />
-            <span>{t("titlebar.settings")}</span>
-          </Button>
-          <Button
-            variant="ghost"
             size="icon"
             onClick={toggleTheme}
             aria-label={theme === "dark" ? t("titlebar.themeLight") : t("titlebar.themeDark")}
             title={theme === "dark" ? t("titlebar.themeLight") : t("titlebar.themeDark")}
           >
-            {theme === "dark" ? <Sun size={15} strokeWidth={1.75} /> : <Moon size={15} strokeWidth={1.75} />}
+            {theme === "dark" ? (
+              <Sun size={15} strokeWidth={1.75} />
+            ) : (
+              <Moon size={15} strokeWidth={1.75} />
+            )}
           </Button>
           <Button
             variant="ghost"
-            size="sm"
-            onClick={toggleLocale}
-            aria-label={t("titlebar.localeToggle")}
-            className="luna-tabular min-w-[44px] font-medium"
+            size="icon"
+            onClick={() => onOpenSettings("general")}
+            aria-label={t("titlebar.settings")}
+            title={settingsTooltip}
           >
-            {locale === "zh-CN" ? "EN" : "ZH"}
+            <Settings size={15} strokeWidth={1.75} />
           </Button>
           <WindowControls os={platform.os} />
         </div>
@@ -165,21 +159,17 @@ export function LaunchHome({
           {/* Centered Drag-and-Drop Viewport */}
           <section
             aria-label={t("home.dropTitle")}
+            data-drag-active={dragActive ? "true" : "false"}
             className={cn(
               "luna-surface rounded-[var(--radius-lg)] px-8 py-9 flex flex-col items-center text-center gap-4",
-              isDragOver && "border-[var(--luna-accent)] bg-[var(--luna-surface-hover)]"
+              dragActive && "border-[var(--luna-accent)] bg-[var(--luna-surface-hover)]"
             )}
           >
             <BrandLogo size={52} variant="tile" />
 
-            <div className="flex flex-col gap-1 max-w-[460px]">
-              <h1 className="m-0 text-[20px] font-semibold leading-[1.25] tracking-[-0.02em] text-[var(--luna-text-primary)]">
-                {isDragOver ? t("home.dropActive") : t("home.dropTitle")}
-              </h1>
-              <p className="m-0 text-[13.5px] leading-[1.45] text-[var(--luna-text-muted)]">
-                {t("home.dropSubtitle")}
-              </p>
-            </div>
+            <h1 className="m-0 text-[20px] font-semibold leading-[1.25] tracking-[-0.02em] text-[var(--luna-text-primary)]">
+              {dragActive ? t("home.dropActive") : t("home.dropTitle")}
+            </h1>
 
             <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
               <Button variant="primary" size="md" onClick={onPickFile}>
@@ -215,30 +205,10 @@ export function LaunchHome({
                 </Button>
               </form>
             )}
-
-            <div className="flex items-center gap-4 pt-2 text-[12.5px] text-[var(--luna-text-muted)]">
-              <span className="inline-flex items-center gap-1.5">
-                <span
-                  aria-hidden="true"
-                  className="w-1.5 h-1.5 rounded-full bg-[var(--luna-success)]"
-                />
-                <span>{isTauriRuntime() ? t("home.engineReady") : t("home.enginePreview")}</span>
-              </span>
-              <span aria-hidden="true">/</span>
-              <button
-                type="button"
-                onClick={() => onOpenSettings("keymaps")}
-                className="text-[12.5px] text-[var(--luna-text-muted)] hover:text-[var(--luna-text-primary)] cursor-pointer bg-transparent border-0 p-0"
-              >
-                {keymapPreset === "potplayer"
-                  ? t("settings.keymaps.potplayer")
-                  : t("settings.keymaps.iina")}
-              </button>
-            </div>
           </section>
 
-          {/* Two-Column Bottom Strip: Recent Playback & Active Plugin Launchers */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {/* Bottom Strip: Recent Playback (full width when no plugin launchers are active) */}
+          <div className={cn("grid grid-cols-1 gap-4", hasPluginSlots && "md:grid-cols-2")}>
             {/* Recent Playback */}
             <section
               aria-labelledby="home-recent-heading"
@@ -313,37 +283,30 @@ export function LaunchHome({
               )}
             </section>
 
-            {/* Active Plugin Launchers (empty-state-action slots) */}
-            <section
-              aria-labelledby="home-plugins-heading"
-              className="luna-surface rounded-[var(--radius-lg)] p-4 flex flex-col gap-3 min-h-[208px]"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <h2
-                  id="home-plugins-heading"
-                  className="m-0 text-[14px] font-semibold text-[var(--luna-text-primary)] flex items-center gap-2"
-                >
-                  <Puzzle size={14} strokeWidth={1.75} className="text-[var(--luna-text-muted)]" />
-                  <span>{t("home.pluginsTitle")}</span>
-                </h2>
-                <button
-                  type="button"
-                  onClick={() => onOpenSettings("plugins")}
-                  className="text-[12px] text-[var(--luna-accent)] hover:underline cursor-pointer bg-transparent border-0 p-1"
-                >
-                  {t("home.managePlugins")}
-                </button>
-              </div>
-
-              {pluginSlots.length === 0 ? (
-                <div className="flex-1 flex items-center justify-center px-3 py-6 text-center text-[13px] text-[var(--luna-text-muted)]">
-                  {t("home.pluginsEmpty")}
+            {/* Plugins Card (hidden completely when no empty-state-action slots are active) */}
+            {hasPluginSlots && (
+              <section
+                aria-labelledby="home-plugins-heading"
+                data-testid="home-plugins-card"
+                className="luna-surface rounded-[var(--radius-lg)] p-4 flex flex-col gap-3 min-h-[208px]"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <h2
+                    id="home-plugins-heading"
+                    className="m-0 text-[14px] font-semibold text-[var(--luna-text-primary)] flex items-center gap-2"
+                  >
+                    <Puzzle
+                      size={14}
+                      strokeWidth={1.75}
+                      className="text-[var(--luna-text-muted)]"
+                    />
+                    <span>{t("home.pluginsTitle")}</span>
+                  </h2>
                 </div>
-              ) : (
+
                 <ul className="m-0 p-0 list-none flex flex-col gap-1">
                   {pluginSlots.map((slot) => {
                     const label = resolveSlotLabel(slot);
-                    const desc = resolveSlotDescription(slot);
                     if (slot.mount && !slot.onClick) {
                       return (
                         <li key={slot.id} className="px-2 py-1.5 rounded-[var(--radius-sm)]">
@@ -361,29 +324,25 @@ export function LaunchHome({
                           <span className="w-8 h-8 shrink-0 rounded-[var(--radius-sm)] bg-[var(--luna-surface-subtle)] text-[var(--luna-accent)] flex items-center justify-center">
                             <PluginSlotIcon name={slot.icon} size={16} />
                           </span>
-                          <span className="flex-1 min-w-0 flex flex-col">
-                            <span className="text-[13px] font-medium text-[var(--luna-text-primary)] truncate">
-                              {label}
-                            </span>
-                            {desc && (
-                              <span className="text-[12px] text-[var(--luna-text-muted)] truncate">
-                                {desc}
-                              </span>
-                            )}
+                          <span className="flex-1 min-w-0 text-[13px] font-medium text-[var(--luna-text-primary)] truncate">
+                            {label}
                           </span>
                           {slot.badge && (
                             <span className="luna-telemetry px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-[var(--luna-surface-subtle)] text-[var(--luna-accent)]">
                               {slot.badge}
                             </span>
                           )}
-                          <ChevronRight size={14} className="shrink-0 text-[var(--luna-text-muted)]" />
+                          <ChevronRight
+                            size={14}
+                            className="shrink-0 text-[var(--luna-text-muted)]"
+                          />
                         </button>
                       </li>
                     );
                   })}
                 </ul>
-              )}
-            </section>
+              </section>
+            )}
           </div>
         </div>
       </main>

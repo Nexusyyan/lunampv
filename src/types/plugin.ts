@@ -29,6 +29,7 @@ export interface PluginSlotDescriptor {
   descriptionKey?: string;
   icon?: string;
   badge?: string;
+  active?: boolean;
   order?: number;
   onClick?: () => void | Promise<void>;
   mount?: (container: HTMLElement, api: PluginSlotMountApi) => void | (() => void);
@@ -44,6 +45,7 @@ export interface PluginTrayStatus {
   pluginId: string;
   text: string;
   active?: boolean;
+  icon?: string;
 }
 
 export interface LunaPluginContext {
@@ -107,7 +109,9 @@ export interface LunaPluginContext {
     registerSlot(slotType: PluginSlotType, descriptor: PluginSlotDescriptor): () => void;
     updateSlot(
       slotId: string,
-      patch: Partial<Pick<PluginSlotDescriptor, "title" | "description" | "badge">>
+      patch: Partial<
+        Pick<PluginSlotDescriptor, "title" | "description" | "badge" | "icon" | "active">
+      >
     ): void;
   };
 }

@@ -11,9 +11,10 @@ import {
   Tv,
   Users,
 } from "lucide-react";
-import type { Locale, ResolvedTheme } from "../types/ipc";
-import type { PluginSlotMountApi, RegisteredPluginSlot } from "../types/plugin";
 import { cn } from "../lib/cn";
+import { useI18n } from "../lib/i18n";
+import type { Locale, PluginRecord, ResolvedTheme } from "../types/ipc";
+import type { PluginSlotMountApi, RegisteredPluginSlot } from "../types/plugin";
 
 export function PluginSlotIcon({ name, size = 15 }: { name?: string; size?: number }) {
   switch (name) {
@@ -38,6 +39,23 @@ export function PluginSlotIcon({ name, size = 15 }: { name?: string; size?: numb
     default:
       return <Puzzle size={size} strokeWidth={1.75} />;
   }
+}
+
+export function resolvePluginName(plugin: PluginRecord, locale: Locale): string {
+  const dict = plugin.locales?.[locale];
+  if (dict?.["plugin.name"]) return dict["plugin.name"];
+  if (dict?.title) return dict.title;
+  const enDict = plugin.locales?.en;
+  if (enDict?.["plugin.name"]) return enDict["plugin.name"];
+  return plugin.name;
+}
+
+export function resolvePluginDescription(plugin: PluginRecord, locale: Locale): string {
+  const dict = plugin.locales?.[locale];
+  if (dict?.["plugin.description"]) return dict["plugin.description"];
+  const enDict = plugin.locales?.en;
+  if (enDict?.["plugin.description"]) return enDict["plugin.description"];
+  return plugin.description;
 }
 
 export function resolveSlotLabel(slot: RegisteredPluginSlot): string {
@@ -71,6 +89,7 @@ export function PluginSlotMount({
   onBadgeChange,
   className,
 }: PluginSlotMountProps) {
+  const { t } = useI18n();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const listenersRef = useRef(new Set<(state: { locale: Locale; theme: ResolvedTheme }) => void>());
   const latestRef = useRef({ locale, theme, translate: slot.translate });
@@ -132,7 +151,7 @@ export function PluginSlotMount({
   if (mountError) {
     return (
       <div className="p-3 rounded-[var(--radius-sm)] border border-[var(--color-dark-danger)]/40 bg-[var(--color-dark-danger)]/10 text-[12px] text-[var(--color-dark-danger)]">
-        Plugin slot error ({slot.pluginId}): {mountError}
+        {t("plugin.slotError", { id: slot.pluginId, message: mountError })}
       </div>
     );
   }

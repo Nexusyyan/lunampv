@@ -34,6 +34,23 @@ const DEFAULT_PLATFORM: PlatformInfo = {
   supports_backdrop_blur: true,
 };
 
+function parseSettingsTabParam(raw: string | null): SettingsTabId {
+  if (!raw) return "general";
+  if (raw === "video") return "playback";
+  if (raw === "audio" || raw === "appearance") return "general";
+  if (
+    raw === "general" ||
+    raw === "playback" ||
+    raw === "keymaps" ||
+    raw === "plugins" ||
+    raw === "about" ||
+    raw.startsWith("plugin:")
+  ) {
+    return raw as SettingsTabId;
+  }
+  return "general";
+}
+
 function getInitialQueryState() {
   if (typeof window === "undefined") {
     return {
@@ -46,21 +63,11 @@ function getInitialQueryState() {
   }
   const params = new URLSearchParams(window.location.search);
   const view = params.get("view");
-  const tabParam = params.get("tab") as SettingsTabId | null;
-  const validTabs: SettingsTabId[] = [
-    "general",
-    "video",
-    "audio",
-    "keymaps",
-    "appearance",
-    "plugins",
-    "about",
-  ];
   return {
     isTray: view === "tray",
     demoCinema: params.get("demo") === "cinema",
     openSettings: view === "settings",
-    settingsTab: tabParam && validTabs.includes(tabParam) ? tabParam : "general",
+    settingsTab: parseSettingsTabParam(params.get("tab")),
     drawerTab: params.get("drawer"),
   };
 }
@@ -136,6 +143,7 @@ function MainAppWorkspace({
   const [playlist, setPlaylist] = useState<PlaylistState>({ items: [], current_index: null });
   const [plugins, setPlugins] = useState<PluginRecord[]>([]);
   const [fullscreen, setFullscreen] = useState(false);
+  const [nativeDragOver, setNativeDragOver] = useState(false);
 
   const [settingsOpen, setSettingsOpen] = useState(initialSettingsOpen);
   const [settingsTab, setSettingsTab] = useState<SettingsTabId>(initialSettingsTab);
@@ -145,25 +153,105 @@ function MainAppWorkspace({
   const [, setPluginRevision] = useState(0);
 
   const toastCounterRef = useRef(0);
+  const toastTimersRef = useRef<Map<number, number>>(new Map());
   const lastMediaPathRef = useRef("");
+  const metadataLoadedPathRef = useRef("");
+  const metadataRetryCountRef = useRef(0);
+  const metadataInFlightRef = useRef(false);
   const subVisibleRef = useRef(true);
   const telemetryRef = useRef<MpvTelemetry>(EMPTY_TELEMETRY);
   telemetryRef.current = telemetry;
   const bootstrappedRef = useRef(false);
-  const showToastRef = useRef<(message: string, tone?: ToastTone) => void>(() => {});
+  const showToastRef = useRef<(message: string, tone?: ToastTone, group?: string) => void>(
+    () => {}
+  );
   const tRef = useRef(t);
   tRef.current = t;
-  const refreshMediaMetadataRef = useRef<() => Promise<void>>(async () => {});
+  const refreshMediaMetadataRef = useRef<(targetPath?: string) => Promise<void>>(async () => {});
 
-  const showToast = useCallback((message: string, tone: ToastTone = "info") => {
+  // 800ms debounced playback state fallback persistence (volume, muted, speed)
+  const playbackPersistTimerRef = useRef<number | null>(null);
+  const pendingPlaybackPatchRef = useRef<Pick<SettingsPatch, "volume" | "muted" | "speed">>({});
+
+  const schedulePersistPlaybackState = useCallback(
+    (patch: Pick<SettingsPatch, "volume" | "muted" | "speed">) => {
+      pendingPlaybackPatchRef.current = {
+        ...pendingPlaybackPatchRef.current,
+        ...patch,
+      };
+      setSettings((prev) => ({ ...prev, ...patch }));
+      if (playbackPersistTimerRef.current !== null) {
+        window.clearTimeout(playbackPersistTimerRef.current);
+      }
+      playbackPersistTimerRef.current = window.setTimeout(() => {
+        const toSave = pendingPlaybackPatchRef.current;
+        pendingPlaybackPatchRef.current = {};
+        playbackPersistTimerRef.current = null;
+        if (Object.keys(toSave).length > 0) {
+          void ipc.settingsUpdate(toSave).catch(() => {});
+        }
+      }, 800);
+    },
+    [setSettings]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (playbackPersistTimerRef.current !== null) {
+        window.clearTimeout(playbackPersistTimerRef.current);
+        playbackPersistTimerRef.current = null;
+        const pending = pendingPlaybackPatchRef.current;
+        pendingPlaybackPatchRef.current = {};
+        if (Object.keys(pending).length > 0) {
+          void ipc.settingsUpdate(pending).catch(() => {});
+        }
+      }
+    };
+  }, []);
+
+  // Ensure macOS traffic lights are always visible on Launch Home or whenever Settings modal is open
+  useEffect(() => {
+    if (platform.os !== "macos") return;
+    if (stage === "home" || settingsOpen) {
+      void ipc.windowSetTrafficLightsHidden(false);
+    }
+  }, [platform.os, stage, settingsOpen]);
+
+  const showToast = useCallback((message: string, tone: ToastTone = "info", group?: string) => {
     toastCounterRef.current += 1;
     const id = toastCounterRef.current;
-    setToasts((prev) => [...prev.slice(-2), { id, message, tone }]);
-    window.setTimeout(() => {
+    setToasts((prev) => {
+      let filtered = prev;
+      if (group) {
+        for (const item of prev) {
+          if (item.group === group) {
+            const oldTimer = toastTimersRef.current.get(item.id);
+            if (oldTimer !== undefined) {
+              window.clearTimeout(oldTimer);
+              toastTimersRef.current.delete(item.id);
+            }
+          }
+        }
+        filtered = prev.filter((item) => item.group !== group);
+      }
+      return [...filtered.slice(-2), { id, message, tone, group }];
+    });
+    const timer = window.setTimeout(() => {
+      toastTimersRef.current.delete(id);
       setToasts((prev) => prev.filter((item) => item.id !== id));
     }, 2600);
+    toastTimersRef.current.set(id, timer);
   }, []);
   showToastRef.current = showToast;
+
+  useEffect(() => {
+    return () => {
+      for (const timer of toastTimersRef.current.values()) {
+        window.clearTimeout(timer);
+      }
+      toastTimersRef.current.clear();
+    };
+  }, []);
 
   const runtimeRef = useRef<PluginRuntime | null>(null);
   if (!runtimeRef.current) {
@@ -213,7 +301,9 @@ function MainAppWorkspace({
     };
   }, [runtime]);
 
-  const refreshMediaMetadata = useCallback(async () => {
+  const refreshMediaMetadata = useCallback(async (targetPath?: string) => {
+    if (metadataInFlightRef.current) return;
+    metadataInFlightRef.current = true;
     try {
       const [nextTracks, nextChapters] = await Promise.all([
         ipc.mpvGetTracks(),
@@ -221,8 +311,15 @@ function MainAppWorkspace({
       ]);
       setTracks(nextTracks);
       setChapters(nextChapters);
+      const resolvedPath = targetPath ?? telemetryRef.current.path;
+      if (nextTracks.length > 0 && resolvedPath) {
+        metadataLoadedPathRef.current = resolvedPath;
+        metadataRetryCountRef.current = 0;
+      }
     } catch {
       // Non-fatal metadata fetch error
+    } finally {
+      metadataInFlightRef.current = false;
     }
   }, []);
   refreshMediaMetadataRef.current = refreshMediaMetadata;
@@ -257,12 +354,16 @@ function MainAppWorkspace({
       try {
         await saveCurrentProgress();
         setStage("cinema");
+        metadataLoadedPathRef.current = "";
+        metadataRetryCountRef.current = 0;
+        setTracks([]);
+        setChapters([]);
         await ipc.mpvOpenFile(filePath, startTime);
         const tel = await ipc.mpvGetTelemetry();
         setTelemetry(tel);
         runtime.publishTelemetry(tel);
         lastMediaPathRef.current = tel.path || filePath;
-        await refreshMediaMetadata();
+        await refreshMediaMetadata(tel.path || filePath);
 
         // Sync playlist entry cleanly
         const currentPlaylist = await ipc.playlistGet();
@@ -301,12 +402,16 @@ function MainAppWorkspace({
       try {
         await saveCurrentProgress();
         setStage("cinema");
+        metadataLoadedPathRef.current = "";
+        metadataRetryCountRef.current = 0;
+        setTracks([]);
+        setChapters([]);
         await ipc.mpvOpenUrl(url);
         const tel = await ipc.mpvGetTelemetry();
         setTelemetry(tel);
         runtime.publishTelemetry(tel);
         lastMediaPathRef.current = tel.path || url;
-        await refreshMediaMetadata();
+        await refreshMediaMetadata(tel.path || url);
       } catch (err) {
         showToast(
           t("stage.toastError", {
@@ -430,14 +535,25 @@ function MainAppWorkspace({
     if (isTauriRuntime()) {
       void getCurrentWebview()
         .onDragDropEvent((event) => {
-          if (event.payload.type !== "drop") return;
-          const paths = event.payload.paths;
-          if (!paths || paths.length === 0) return;
-          const first = paths[0];
-          if (isSubtitlePath(first) && stage === "cinema") {
-            void handleLoadSubtitle(first);
-          } else {
-            void openMediaFile(first);
+          const kind = event.payload.type;
+          if (kind === "enter" || kind === "over") {
+            setNativeDragOver(true);
+            return;
+          }
+          if (kind === "leave") {
+            setNativeDragOver(false);
+            return;
+          }
+          if (kind === "drop") {
+            setNativeDragOver(false);
+            const paths = event.payload.paths;
+            if (!paths || paths.length === 0) return;
+            const first = paths[0];
+            if (isSubtitlePath(first) && stage === "cinema") {
+              void handleLoadSubtitle(first);
+            } else {
+              void openMediaFile(first);
+            }
           }
         })
         .then((u) => unlisteners.push(u))
@@ -461,7 +577,18 @@ function MainAppWorkspace({
         runtime.publishTelemetry(next);
         if (next.path && next.path !== lastMediaPathRef.current) {
           lastMediaPathRef.current = next.path;
-          await refreshMediaMetadata();
+          metadataLoadedPathRef.current = "";
+          metadataRetryCountRef.current = 0;
+          await refreshMediaMetadata(next.path);
+        } else if (
+          !next.idle_active &&
+          next.path &&
+          (next.video_width > 0 || next.duration > 0) &&
+          metadataLoadedPathRef.current !== next.path &&
+          metadataRetryCountRef.current < 15
+        ) {
+          metadataRetryCountRef.current += 1;
+          await refreshMediaMetadata(next.path);
         }
       } catch {
         // Ignore transient poll errors
@@ -478,17 +605,22 @@ function MainAppWorkspace({
   }, [stage, runtime, refreshMediaMetadata]);
 
   // Push compact state snapshot to native tray icon & tray-popup on meaningful changes
-  const activeTrayPluginStatus = runtime.getActiveTrayStatus();
+  const activeTrayStatusInfo = runtime.getActiveTrayStatusInfo();
+  const activeTrayPluginStatus = activeTrayStatusInfo?.text ?? null;
+  const activeTrayPluginIcon = activeTrayStatusInfo?.icon ?? null;
   useEffect(() => {
     const hasMedia = stage === "cinema" && Boolean(telemetry.path || telemetry.media_title);
     void ipc
       .traySyncState({
         playing: hasMedia && !telemetry.pause,
         has_media: hasMedia,
-        title: hasMedia ? telemetry.media_title || basenameFromPath(telemetry.filename || telemetry.path) : "",
+        title: hasMedia
+          ? telemetry.media_title || basenameFromPath(telemetry.filename || telemetry.path)
+          : "",
         time_pos: telemetry.time_pos,
         duration: telemetry.duration,
         plugin_status: activeTrayPluginStatus,
+        plugin_icon: activeTrayPluginIcon,
         theme,
         locale,
         warning: false,
@@ -503,6 +635,7 @@ function MainAppWorkspace({
     Math.floor(telemetry.time_pos / 2),
     Math.floor(telemetry.duration),
     activeTrayPluginStatus,
+    activeTrayPluginIcon,
     theme,
     locale,
   ]);
@@ -541,15 +674,20 @@ function MainAppWorkspace({
   const handleSetVolume = useCallback(
     async (volume: number) => {
       const clamped = Math.max(0, Math.min(150, Math.round(volume)));
+      const wasMuted = telemetryRef.current.mute;
       await ipc.mpvSetProperty("volume", clamped);
-      if (clamped > 0 && telemetryRef.current.mute) {
+      if (clamped > 0 && wasMuted) {
         await ipc.mpvSetProperty("mute", false);
       }
       const next = await ipc.mpvGetTelemetry();
       setTelemetry(next);
       runtime.publishTelemetry(next);
+      schedulePersistPlaybackState({
+        volume: clamped,
+        ...(clamped > 0 && wasMuted ? { muted: false } : {}),
+      });
     },
-    [runtime]
+    [runtime, schedulePersistPlaybackState]
   );
 
   const handleToggleMute = useCallback(async () => {
@@ -557,8 +695,9 @@ function MainAppWorkspace({
     const next = await ipc.mpvGetTelemetry();
     setTelemetry(next);
     runtime.publishTelemetry(next);
-    showToast(next.mute ? t("stage.toastMuted") : t("stage.toastUnmuted"), "info");
-  }, [runtime, showToast, t]);
+    schedulePersistPlaybackState({ muted: next.mute });
+    showToast(next.mute ? t("stage.toastMuted") : t("stage.toastUnmuted"), "info", "volume");
+  }, [runtime, schedulePersistPlaybackState, showToast, t]);
 
   const handleSetSpeed = useCallback(
     async (speed: number) => {
@@ -567,9 +706,10 @@ function MainAppWorkspace({
       const next = await ipc.mpvGetTelemetry();
       setTelemetry(next);
       runtime.publishTelemetry(next);
-      showToast(t("stage.toastSpeed", { speed: formatSpeed(clamped) }), "info");
+      schedulePersistPlaybackState({ speed: clamped });
+      showToast(t("stage.toastSpeed", { speed: formatSpeed(clamped) }), "info", "speed");
     },
-    [runtime, showToast, t]
+    [runtime, schedulePersistPlaybackState, showToast, t]
   );
 
   const handleScreenshot = useCallback(async () => {
@@ -595,7 +735,11 @@ function MainAppWorkspace({
       await ipc.mpvSetProperty("sub-delay", nextVal);
       const next = await ipc.mpvGetTelemetry();
       setTelemetry(next);
-      showToast(t("stage.toastSubDelay", { offset: formatOffsetSeconds(nextVal) }), "info");
+      showToast(
+        t("stage.toastSubDelay", { offset: formatOffsetSeconds(nextVal) }),
+        "info",
+        "sub-delay"
+      );
     },
     [showToast, t]
   );
@@ -604,7 +748,7 @@ function MainAppWorkspace({
     await ipc.mpvSetProperty("sub-delay", 0);
     const next = await ipc.mpvGetTelemetry();
     setTelemetry(next);
-    showToast(t("stage.toastSubDelay", { offset: formatOffsetSeconds(0) }), "info");
+    showToast(t("stage.toastSubDelay", { offset: formatOffsetSeconds(0) }), "info", "sub-delay");
   }, [showToast, t]);
 
   const handleAdjustSubScale = useCallback(async (delta: number) => {
@@ -628,10 +772,18 @@ function MainAppWorkspace({
     await ipc.mpvCommand(["stop"]);
     setDrawerOpen(false);
     setStage("home");
+    lastMediaPathRef.current = "";
+    metadataLoadedPathRef.current = "";
+    metadataRetryCountRef.current = 0;
+    setTracks([]);
+    setChapters([]);
     setTelemetry(EMPTY_TELEMETRY);
     runtime.publishTelemetry(EMPTY_TELEMETRY);
+    if (platform.os === "macos") {
+      void ipc.windowSetTrafficLightsHidden(false);
+    }
     await refreshHistory();
-  }, [saveCurrentProgress, setStage, runtime, refreshHistory]);
+  }, [saveCurrentProgress, setStage, runtime, platform.os, refreshHistory]);
 
   // Dual Keymap Engine global keyboard listener
   useEffect(() => {
@@ -674,13 +826,13 @@ function MainAppWorkspace({
         case "volumeUp": {
           const nextVol = Math.min(150, Math.round(telemetryRef.current.volume + 5));
           void handleSetVolume(nextVol);
-          showToast(t("stage.toastVolume", { volume: nextVol }), "info");
+          showToast(t("stage.toastVolume", { volume: nextVol }), "info", "volume");
           break;
         }
         case "volumeDown": {
           const nextVol = Math.max(0, Math.round(telemetryRef.current.volume - 5));
           void handleSetVolume(nextVol);
-          showToast(t("stage.toastVolume", { volume: nextVol }), "info");
+          showToast(t("stage.toastVolume", { volume: nextVol }), "info", "volume");
           break;
         }
         case "mute":
@@ -702,10 +854,10 @@ function MainAppWorkspace({
           void handleScreenshot();
           break;
         case "cycleAudio":
-          void ipc.mpvCommand(["cycle", "audio"]).then(refreshMediaMetadata);
+          void ipc.mpvCommand(["cycle", "audio"]).then(() => refreshMediaMetadata());
           break;
         case "cycleSub":
-          void ipc.mpvCommand(["cycle", "sub"]).then(refreshMediaMetadata);
+          void ipc.mpvCommand(["cycle", "sub"]).then(() => refreshMediaMetadata());
           break;
         case "toggleSub":
           subVisibleRef.current = !subVisibleRef.current;
@@ -861,9 +1013,9 @@ function MainAppWorkspace({
       {stage === "home" ? (
         <LaunchHome
           platform={platform}
-          keymapPreset={settings.keymap_preset}
           history={history}
           pluginSlots={emptyStateSlots}
+          nativeDragOver={nativeDragOver}
           onPickFile={() => void handlePickMediaFile()}
           onOpenFile={(path, start) => void openMediaFile(path, start)}
           onOpenUrl={(url) => void openMediaUrl(url)}
@@ -887,6 +1039,8 @@ function MainAppWorkspace({
           fullscreen={fullscreen}
           drawerOpen={drawerOpen}
           activeDrawerTab={activeDrawerTab}
+          settingsOpen={settingsOpen}
+          nativeDragOver={nativeDragOver}
           hudOverlaySlots={hudOverlaySlots}
           toolbarSlots={toolbarSlots}
           inspectorSlots={inspectorSlots}
@@ -903,10 +1057,10 @@ function MainAppWorkspace({
           onToggleMute={() => void handleToggleMute()}
           onSetSpeed={(spd) => void handleSetSpeed(spd)}
           onSelectAudioTrack={(id) => {
-            void ipc.mpvSetProperty("aid", id).then(refreshMediaMetadata);
+            void ipc.mpvSetProperty("aid", id).then(() => refreshMediaMetadata());
           }}
           onSelectSubtitleTrack={(id) => {
-            void ipc.mpvSetProperty("sid", id).then(refreshMediaMetadata);
+            void ipc.mpvSetProperty("sid", id).then(() => refreshMediaMetadata());
           }}
           onPickSubtitle={() => void handlePickSubtitle()}
           onAdjustSubDelay={(delta) => void handleAdjustSubDelay(delta)}
@@ -940,6 +1094,9 @@ function MainAppWorkspace({
             void ipc.playlistSet({ items: [], current_index: null }).then(setPlaylist);
           }}
           onSlotBadgeChange={handleSlotBadgeChange}
+          onRefreshMetadata={() =>
+            void refreshMediaMetadata(telemetryRef.current.path || undefined)
+          }
         />
       )}
 
