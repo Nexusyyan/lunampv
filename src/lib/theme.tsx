@@ -58,6 +58,7 @@ const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 interface ThemeProviderProps {
   initialPreference?: ThemePreference;
+  nativeOsTheme?: ResolvedTheme | null;
   isCinema?: boolean;
   onPreferenceChange?: (next: ThemePreference) => void;
   children: ReactNode;
@@ -65,6 +66,7 @@ interface ThemeProviderProps {
 
 export function ThemeProvider({
   initialPreference = "system",
+  nativeOsTheme = null,
   isCinema = false,
   onPreferenceChange,
   children,
@@ -72,7 +74,9 @@ export function ThemeProvider({
   const [preference, setPreferenceState] = useState<ThemePreference>(() => {
     return getQueryTheme() ?? initialPreference;
   });
-  const [systemTheme, setSystemTheme] = useState<ResolvedTheme>(() => getSystemTheme());
+  const [systemTheme, setSystemTheme] = useState<ResolvedTheme>(
+    () => nativeOsTheme ?? getSystemTheme()
+  );
 
   useEffect(() => {
     if (getQueryTheme() !== null) return;
@@ -80,14 +84,23 @@ export function ThemeProvider({
   }, [initialPreference]);
 
   useEffect(() => {
+    if (nativeOsTheme === "light" || nativeOsTheme === "dark") {
+      setSystemTheme(nativeOsTheme);
+    }
+  }, [nativeOsTheme]);
+
+  useEffect(() => {
     if (typeof window === "undefined" || !window.matchMedia) return;
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
     const handleChange = (event: MediaQueryListEvent) => {
-      setSystemTheme(event.matches ? "dark" : "light");
+      // Only use WebView matchMedia when no authoritative native OS theme is supplied.
+      if (nativeOsTheme === null) {
+        setSystemTheme(event.matches ? "dark" : "light");
+      }
     };
     mq.addEventListener("change", handleChange);
     return () => mq.removeEventListener("change", handleChange);
-  }, []);
+  }, [nativeOsTheme]);
 
   const resolved: ResolvedTheme = preference === "system" ? systemTheme : preference;
 

@@ -668,6 +668,13 @@ pub fn run() {
                 return;
             }
             match event {
+                WindowEvent::ThemeChanged(theme) => {
+                    let theme_str = match theme {
+                        tauri::Theme::Dark => "dark",
+                        _ => "light",
+                    };
+                    let _ = window.app_handle().emit("os-theme-changed", theme_str);
+                }
                 WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
                     let app = window.app_handle();
                     let state = app.state::<AppState>();

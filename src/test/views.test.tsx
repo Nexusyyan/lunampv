@@ -197,8 +197,8 @@ describe("core UI views", () => {
     expect(screen.getByTestId("pre-frame-cover")).toBeInTheDocument();
     expect(screen.getByTestId("cinema-hud")).toBeInTheDocument();
     expect(screen.getByTestId("cinema-hud-frame")).toHaveClass("luna-hud-frame");
-    expect(screen.getByTestId("cinema-hud-frame")).toHaveAttribute("data-drawer-open", "true");
-    expect(screen.getByTestId("inspector-drawer")).toBeInTheDocument();
+    expect(screen.getByTestId("inspector-drawer")).toHaveClass("luna-drawer-sheet");
+    expect(screen.getByTestId("inspector-drawer")).toHaveAttribute("data-hud-visible", "true");
     expect(screen.queryByText("IINA")).not.toBeInTheDocument();
 
     // Active toolbar slot reports aria-pressed="true"
@@ -588,5 +588,34 @@ describe("core UI views", () => {
 
     tracksSpy.mockRestore();
     pickSpy.mockRestore();
+  });
+
+  it("respects authoritative nativeOsTheme light mode in SettingsModal even when preference is system", () => {
+    render(
+      <I18nProvider initialPreference="en">
+        <ThemeProvider initialPreference="system" nativeOsTheme="light" isCinema={true}>
+          <SettingsModal
+            open={true}
+            initialTab="general"
+            settings={{ ...DEFAULT_SETTINGS, theme: "system" }}
+            platform={{ ...MAC_PLATFORM, os_theme: "light" }}
+            plugins={[]}
+            pluginErrors={{}}
+            settingsSlots={[]}
+            onClose={vi.fn()}
+            onUpdateSettings={vi.fn()}
+            onTogglePlugin={vi.fn()}
+            onTogglePluginCapability={vi.fn()}
+            onInstallPlugin={vi.fn()}
+            onUninstallPlugin={vi.fn()}
+            onShowToast={vi.fn()}
+          />
+        </ThemeProvider>
+      </I18nProvider>
+    );
+
+    expect(document.documentElement.dataset.theme).toBe("light");
+    const dialog = document.querySelector("dialog.luna-dialog");
+    expect(dialog).toHaveAttribute("data-theme", "light");
   });
 });

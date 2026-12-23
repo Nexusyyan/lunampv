@@ -156,19 +156,33 @@ const PLUGIN_CSS = `
   color: var(--color-dark-on-accent, #0b1220);
   font-weight: 600;
 }
+.wt-btn-primary:hover:not(:disabled) {
+  background: var(--color-dark-accent-hover, #a8c7fa);
+  color: var(--color-dark-on-accent, #0b1220);
+}
 .wt-btn-danger {
   background: rgba(248, 113, 113, 0.16);
   border-color: rgba(248, 113, 113, 0.4);
   color: var(--color-dark-danger, #f87171);
+}
+.wt-btn-danger:hover:not(:disabled) {
+  background: rgba(248, 113, 113, 0.26);
 }
 .wt-root[data-surface="settings"][data-theme="light"] .wt-btn {
   background: var(--color-light-surface-subtle, #edf1f7);
   border-color: var(--color-light-border, #dce3ee);
   color: var(--color-light-text-primary, #0f172a);
 }
+.wt-root[data-surface="settings"][data-theme="light"] .wt-btn:hover:not(:disabled) {
+  background: var(--color-light-surface-hover, #e4eaf3);
+}
 .wt-root[data-surface="settings"][data-theme="light"] .wt-btn-primary {
   background: var(--color-light-accent, #2563eb);
   border-color: transparent;
+  color: var(--color-light-on-accent, #ffffff);
+}
+.wt-root[data-surface="settings"][data-theme="light"] .wt-btn-primary:hover:not(:disabled) {
+  background: var(--color-light-accent-hover, #1d4ed8);
   color: var(--color-light-on-accent, #ffffff);
 }
 .wt-pill {

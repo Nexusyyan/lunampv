@@ -125,6 +125,10 @@ const PLUGIN_CSS = `
   border-color: transparent;
   color: var(--color-dark-on-accent, #0b1220);
 }
+.ql-ab-btn[data-active="true"]:hover:not(:disabled) {
+  background: var(--color-dark-accent-hover, #a8c7fa);
+  color: var(--color-dark-on-accent, #0b1220);
+}
 .ql-ab-btn:disabled {
   opacity: 0.4;
   cursor: default;

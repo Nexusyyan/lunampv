@@ -1479,6 +1479,10 @@ export const ipc = {
   async onUpdaterProgress(handler: (payload: UpdaterProgressEvent) => void): Promise<UnlistenFn> {
     return subscribeEvent("updater-progress", handler);
   },
+
+  async onOsThemeChanged(handler: (theme: "light" | "dark") => void): Promise<UnlistenFn> {
+    return subscribeEvent("os-theme-changed", handler);
+  },
 };
 
 async function subscribeEvent<T>(

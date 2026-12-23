@@ -85,8 +85,20 @@ pub fn setup_video_host(window: &WebviewWindow) -> Result<OverlaySetupResult, St
     let glass_ptr = Retained::as_ptr(&glass_view) as usize;
     GLASS_VIEW_PTR.store(glass_ptr, Ordering::SeqCst);
 
-    // Dark base backing eliminates startup white flash and keeps native rounded chrome clean.
-    ns_window.setBackgroundColor(Some(&NSColor::blackColor()));
+    // Match OS appearance for window chrome background so AppKit/WKWebView never biases
+    // prefers-color-scheme toward dark when macOS is in Light Mode; cinema black backing lives
+    // strictly on video_host.layer().
+    let bg = if is_system_dark_mode() {
+        NSColor::colorWithSRGBRed_green_blue_alpha(12.0 / 255.0, 16.0 / 255.0, 24.0 / 255.0, 1.0)
+    } else {
+        NSColor::colorWithSRGBRed_green_blue_alpha(
+            244.0 / 255.0,
+            246.0 / 255.0,
+            250.0 / 255.0,
+            1.0,
+        )
+    };
+    ns_window.setBackgroundColor(Some(&bg));
     ns_window.setHasShadow(true);
     ns_window.invalidateShadow();
 

@@ -75,9 +75,44 @@ function getInitialQueryState() {
 function MainAppShell() {
   const initialQuery = useMemo(() => getInitialQueryState(), []);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const [nativeOsTheme, setNativeOsTheme] = useState<"light" | "dark" | null>(null);
   const [stage, setStage] = useState<"home" | "cinema">(
     initialQuery.demoCinema ? "cinema" : "home"
   );
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let active = true;
+    void ipc
+      .appGetPlatformInfo()
+      .then((plat) => {
+        if (active && (plat.os_theme === "light" || plat.os_theme === "dark")) {
+          setNativeOsTheme(plat.os_theme);
+        }
+      })
+      .catch(() => {});
+
+    let unlisten: (() => void) | null = null;
+    void ipc
+      .onOsThemeChanged((nextTheme) => {
+        if (active && (nextTheme === "light" || nextTheme === "dark")) {
+          setNativeOsTheme(nextTheme);
+        }
+      })
+      .then((fn) => {
+        if (active) {
+          unlisten = fn;
+        } else {
+          fn();
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+      if (unlisten) unlisten();
+    };
+  }, []);
 
   const handleLocalePrefChange = useCallback((localePref: AppSettings["locale"]) => {
     setSettings((prev) => ({ ...prev, locale: localePref }));
@@ -96,6 +131,7 @@ function MainAppShell() {
     >
       <ThemeProvider
         initialPreference={settings.theme}
+        nativeOsTheme={nativeOsTheme}
         isCinema={stage === "cinema"}
         onPreferenceChange={handleThemePrefChange}
       >
@@ -1122,17 +1158,57 @@ function MainAppWorkspace({
   );
 }
 
+function TrayAppShell() {
+  const [nativeOsTheme, setNativeOsTheme] = useState<"light" | "dark" | null>(null);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let active = true;
+    void ipc
+      .appGetPlatformInfo()
+      .then((plat) => {
+        if (active && (plat.os_theme === "light" || plat.os_theme === "dark")) {
+          setNativeOsTheme(plat.os_theme);
+        }
+      })
+      .catch(() => {});
+
+    let unlisten: (() => void) | null = null;
+    void ipc
+      .onOsThemeChanged((nextTheme) => {
+        if (active && (nextTheme === "light" || nextTheme === "dark")) {
+          setNativeOsTheme(nextTheme);
+        }
+      })
+      .then((fn) => {
+        if (active) {
+          unlisten = fn;
+        } else {
+          fn();
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+      if (unlisten) unlisten();
+    };
+  }, []);
+
+  return (
+    <I18nProvider>
+      <ThemeProvider nativeOsTheme={nativeOsTheme}>
+        <TrayPopover />
+      </ThemeProvider>
+    </I18nProvider>
+  );
+}
+
 export function App() {
   const initial = useMemo(() => getInitialQueryState(), []);
 
   if (initial.isTray) {
-    return (
-      <I18nProvider>
-        <ThemeProvider>
-          <TrayPopover />
-        </ThemeProvider>
-      </I18nProvider>
-    );
+    return <TrayAppShell />;
   }
 
   return <MainAppShell />;

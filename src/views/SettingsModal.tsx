@@ -299,6 +299,7 @@ export function SettingsModal({
     <dialog
       ref={dialogRef}
       tabIndex={-1}
+      data-theme={theme}
       aria-labelledby="luna-settings-title"
       {...({ closedby: "any" } as Record<string, string>)}
       className="luna-dialog"

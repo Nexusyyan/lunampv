@@ -35,7 +35,8 @@
 }
 
 :root[data-theme="dark"],
-:root.dark {
+:root.dark,
+[data-theme="dark"] {
   color-scheme: dark;
   --luna-canvas: var(--color-dark-canvas);
   --luna-surface: var(--color-dark-surface);
@@ -57,8 +58,27 @@
   --luna-scrollbar-track: transparent;
 }
 
-:root[data-theme="light"] {
+:root[data-theme="light"],
+[data-theme="light"] {
   color-scheme: light;
+  --luna-canvas: var(--color-light-canvas);
+  --luna-surface: var(--color-light-surface);
+  --luna-surface-subtle: var(--color-light-surface-subtle);
+  --luna-surface-hover: var(--color-light-surface-hover);
+  --luna-border: var(--color-light-border);
+  --luna-border-strong: var(--color-light-border-strong);
+  --luna-text-primary: var(--color-light-text-primary);
+  --luna-text-secondary: var(--color-light-text-secondary);
+  --luna-text-muted: var(--color-light-text-muted);
+  --luna-accent: var(--color-light-accent);
+  --luna-accent-hover: var(--color-light-accent-hover);
+  --luna-on-accent: var(--color-light-on-accent);
+  --luna-success: var(--color-light-success);
+  --luna-warning: var(--color-light-warning);
+  --luna-danger: var(--color-light-danger);
+  --luna-popover-shadow: 0 12px 32px rgba(15, 23, 42, 0.1);
+  --luna-scrollbar-thumb: rgba(71, 85, 105, 0.35);
+  --luna-scrollbar-track: transparent;
 }
 
 * {
@@ -153,8 +173,16 @@ html[data-stage="cinema"] #root {
   right: var(--luna-drawer-gap);
 }
 
-.luna-hud-frame[data-drawer-open="true"] {
-  right: calc(var(--luna-drawer-w) + 2 * var(--luna-drawer-gap));
+/* Floating inspector drawer stays cleanly above the centered HUD pill when visible */
+.luna-drawer-sheet {
+  bottom: var(--luna-drawer-gap);
+  transition-property: bottom;
+  transition-duration: var(--motion-standard);
+  transition-timing-function: var(--motion-ease);
+}
+
+.luna-drawer-sheet[data-hud-visible="true"] {
+  bottom: 108px;
 }
 
 .luna-cinema-popover {

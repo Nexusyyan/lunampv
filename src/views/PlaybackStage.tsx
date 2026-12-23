@@ -603,9 +603,11 @@ export function PlaybackStage({
           data-testid="pre-frame-cover"
           className="fixed inset-0 z-10 bg-black flex flex-col items-center justify-center gap-2 pointer-events-none"
         >
-          <span className="text-[13px] text-[var(--color-cinema-text-secondary)]">
-            {t("stage.preFrameLoading")}
-          </span>
+          {Boolean(telemetry.path) && !telemetry.idle_active && (
+            <span className="text-[13px] text-[var(--color-cinema-text-secondary)]">
+              {t("stage.preFrameLoading")}
+            </span>
+          )}
         </div>
       )}
 
@@ -1165,16 +1167,17 @@ export function PlaybackStage({
         </div>
       </div>
 
-      {/* Right-Side Slide-Over Glass Inspector Drawer (320px via CSS var, single-row tab strip) */}
+      {/* Right-Side Floating Glass Inspector Sheet (320px, rests cleanly above centered HUD pill) */}
       {drawerOpen && (
         <aside
           data-testid="inspector-drawer"
+          data-hud-visible={hudVisible ? "true" : "false"}
           aria-label={t("stage.drawer")}
           onMouseEnter={() => setIsHoveringHud(true)}
           onMouseLeave={() => setIsHoveringHud(false)}
           className={cn(
             drawerGlassClass,
-            "luna-drawer-enter fixed top-[56px] right-[var(--luna-drawer-gap)] bottom-[var(--luna-drawer-gap)] w-[var(--luna-drawer-w)] z-35 flex flex-col overflow-hidden"
+            "luna-drawer-enter luna-drawer-sheet fixed top-[56px] right-[var(--luna-drawer-gap)] w-[var(--luna-drawer-w)] z-35 flex flex-col overflow-hidden"
           )}
         >
           {/* Single-Row Compact Tab Strip: Core text tabs + Plugin icon buttons with tooltips */}
