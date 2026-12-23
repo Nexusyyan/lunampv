@@ -51,13 +51,48 @@ pub fn setup_video_host(
 }
 
 pub fn post_wid_attach(window: &WebviewWindow, overlay_mode: &str) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = overlay_mode;
+        macos::invalidate_shadow(window);
+    }
     #[cfg(target_os = "windows")]
     {
         windows::post_wid_attach(window, overlay_mode);
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = (window, overlay_mode);
+    }
+}
+
+pub fn invalidate_shadow(window: &WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    {
+        macos::invalidate_shadow(window);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = window;
+    }
+}
+
+pub fn set_traffic_lights_hidden(window: &WebviewWindow, hidden: bool) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        macos::set_traffic_lights_hidden(window, hidden)
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        windows::set_traffic_lights_hidden(window, hidden);
+        Ok(())
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = (window, hidden);
+        Ok(())
     }
 }
 

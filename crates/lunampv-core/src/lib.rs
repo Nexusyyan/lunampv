@@ -13,8 +13,9 @@ pub use history::{
 pub use keymaps::{KeyBinding, KeymapPreset, iina_bindings, potplayer_bindings};
 pub use playlist::{PlaylistItem, PlaylistState};
 pub use settings::{
-    AppSettings, DEFAULT_AUTO_HIDE_MS, DEFAULT_SPEED, DEFAULT_VOLUME, SETTINGS_SCHEMA_VERSION,
-    SettingsPatch, resolve_platform_gpu_backend, resolve_platform_hwdec,
+    AppSettings, DEFAULT_AUTO_HIDE_MS, DEFAULT_SPEED, DEFAULT_VOLUME, MAX_WINDOW_HEIGHT,
+    MAX_WINDOW_WIDTH, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, SETTINGS_SCHEMA_VERSION, SettingsPatch,
+    resolve_platform_gpu_backend, resolve_platform_hwdec,
 };
 pub use store::{CoreError, CoreStore, Result, atomic_write_json, resolve_data_dir};
 
@@ -57,8 +58,13 @@ mod tests {
         assert!((defaults.volume - 100.0).abs() < f64::EPSILON);
         assert!((defaults.speed - 1.0).abs() < f64::EPSILON);
         assert!(!defaults.muted);
-        assert!(defaults.update_proxy_enabled);
+        assert!(!defaults.update_proxy_enabled);
         assert!(defaults.custom_mpv_options.is_empty());
+        assert_eq!(defaults.window_x, None);
+        assert_eq!(defaults.window_y, None);
+        assert_eq!(defaults.window_width, None);
+        assert_eq!(defaults.window_height, None);
+        assert!(!defaults.window_maximized);
 
         assert_eq!(
             resolve_platform_hwdec("auto-copy", "macos"),
@@ -169,6 +175,75 @@ mod tests {
 
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&dir2);
+    }
+
+    #[test]
+    fn window_bounds_serialization_clamping_and_partial_patches() {
+        let dir = temp_store_dir("window-bounds");
+        let store = CoreStore::open(&dir).expect("open store");
+
+        // Clamps out-of-range dimensions cleanly.
+        let low_patch: SettingsPatch = serde_json::from_str(
+            r#"{
+                "window_x": -120,
+                "window_y": 48,
+                "window_width": 200,
+                "window_height": 100,
+                "window_maximized": false
+            }"#,
+        )
+        .expect("parse low window bounds");
+        let clamped_low = store.update_settings(low_patch).expect("apply low bounds");
+        assert_eq!(clamped_low.window_x, Some(-120));
+        assert_eq!(clamped_low.window_y, Some(48));
+        assert_eq!(clamped_low.window_width, Some(MIN_WINDOW_WIDTH));
+        assert_eq!(clamped_low.window_height, Some(MIN_WINDOW_HEIGHT));
+        assert!(!clamped_low.window_maximized);
+
+        let high_patch: SettingsPatch = serde_json::from_str(
+            r#"{
+                "windowWidth": 99999,
+                "windowHeight": 88888,
+                "windowMaximized": true
+            }"#,
+        )
+        .expect("parse high window bounds");
+        let clamped_high = store
+            .update_settings(high_patch)
+            .expect("apply high bounds");
+        assert_eq!(clamped_high.window_x, Some(-120));
+        assert_eq!(clamped_high.window_y, Some(48));
+        assert_eq!(clamped_high.window_width, Some(MAX_WINDOW_WIDTH));
+        assert_eq!(clamped_high.window_height, Some(MAX_WINDOW_HEIGHT));
+        assert!(clamped_high.window_maximized);
+
+        // Partial playback-only patch preserves stored window geometry cleanly.
+        let playback_patch = SettingsPatch {
+            volume: Some(65.0),
+            speed: Some(1.25),
+            muted: Some(true),
+            ..SettingsPatch::default()
+        };
+        let after_playback = store
+            .update_settings(playback_patch)
+            .expect("apply playback patch");
+        assert!((after_playback.volume - 65.0).abs() < f64::EPSILON);
+        assert!((after_playback.speed - 1.25).abs() < f64::EPSILON);
+        assert!(after_playback.muted);
+        assert_eq!(after_playback.window_x, Some(-120));
+        assert_eq!(after_playback.window_y, Some(48));
+        assert_eq!(after_playback.window_width, Some(MAX_WINDOW_WIDTH));
+        assert_eq!(after_playback.window_height, Some(MAX_WINDOW_HEIGHT));
+        assert!(after_playback.window_maximized);
+
+        // Reload from disk and verify exact round-trip serialization.
+        let reloaded = CoreStore::open(&dir)
+            .expect("reopen store")
+            .settings()
+            .expect("read reloaded settings");
+        assert_eq!(reloaded, after_playback);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

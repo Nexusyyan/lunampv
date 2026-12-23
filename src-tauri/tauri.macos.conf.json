@@ -1,0 +1,25 @@
+{
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "LunaMPV",
+        "width": 1280,
+        "height": 720,
+        "minWidth": 680,
+        "minHeight": 420,
+        "decorations": true,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": {
+          "x": 14,
+          "y": 24
+        },
+        "transparent": true,
+        "resizable": true,
+        "center": true,
+        "visible": false
+      }
+    ]
+  }
+}

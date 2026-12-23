@@ -393,6 +393,14 @@ pub fn window_toggle_fullscreen(app: AppHandle) -> Result<bool, String> {
 }
 
 #[tauri::command]
+pub fn window_set_traffic_lights_hidden(hidden: bool, app: AppHandle) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window("main") {
+        platform::set_traffic_lights_hidden(&window, hidden)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
 pub fn window_show_main(
     open_settings: Option<bool>,
     open_plugins: Option<bool>,
@@ -497,11 +505,9 @@ pub fn app_get_platform_info(app: AppHandle) -> PlatformInfoDto {
 
 #[tauri::command]
 pub fn app_quit(app: AppHandle) {
-    let state = app.state::<AppState>();
-    state.mpv.shutdown();
-    state.plugins.ws.close_all();
-    platform::cleanup_overlay();
-    app.exit(0);
+    if !crate::request_graceful_exit(&app, 0) {
+        app.exit(0);
+    }
 }
 
 // --- Settings, History, and Playlist Commands ---
@@ -842,18 +848,11 @@ pub fn plugin_list_local_files(
 
 // --- In-App Self-Updater Commands ---
 
-fn build_updater(app: &AppHandle, use_proxy: Option<bool>) -> Updater {
+fn build_updater(app: &AppHandle) -> Updater {
     let state = app.state::<AppState>();
     let data_dir = state.store.data_dir().to_path_buf();
-    let proxy_enabled = use_proxy.unwrap_or_else(|| {
-        state
-            .store
-            .settings()
-            .map(|s| s.update_proxy_enabled)
-            .unwrap_or(true)
-    });
     let mut cfg = UpdaterConfig::for_app(env!("CARGO_PKG_VERSION"), data_dir);
-    cfg.proxy_fallback_enabled = proxy_enabled;
+    cfg.proxy_fallback_enabled = false;
     Updater::new(cfg)
 }
 
@@ -862,7 +861,8 @@ pub async fn updater_check(
     use_proxy: Option<bool>,
     app: AppHandle,
 ) -> Result<UpdateCheckDto, String> {
-    let updater = build_updater(&app, use_proxy);
+    let _ = use_proxy;
+    let updater = build_updater(&app);
     let check = updater.check().await.map_err(|e| e.to_string())?;
     let dto = to_update_check_dto(&check);
     if let Ok(mut guard) = app.state::<AppState>().last_update_check.lock() {
@@ -876,7 +876,8 @@ pub async fn updater_download_and_apply(
     use_proxy: Option<bool>,
     app: AppHandle,
 ) -> Result<UpdateApplyResult, String> {
-    let updater = build_updater(&app, use_proxy);
+    let _ = use_proxy;
+    let updater = build_updater(&app);
     let cached = app
         .state::<AppState>()
         .last_update_check
@@ -921,11 +922,9 @@ pub async fn updater_download_and_apply(
     let app_for_exit = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(500));
-        let state = app_for_exit.state::<AppState>();
-        state.mpv.shutdown();
-        state.plugins.ws.close_all();
-        platform::cleanup_overlay();
-        app_for_exit.exit(0);
+        if !crate::request_graceful_exit(&app_for_exit, 0) {
+            app_for_exit.exit(0);
+        }
     });
 
     Ok(result)

@@ -289,6 +289,8 @@ pub fn set_win_backdrop(window: &WebviewWindow, mode: &str) -> Result<bool, Stri
     Ok(true)
 }
 
+pub fn set_traffic_lights_hidden(_window: &WebviewWindow, _hidden: bool) {}
+
 pub fn cleanup_overlay() {
     let video_ptr = OWNED_VIDEO_HWND.swap(0, Ordering::SeqCst);
     let tauri_ptr = OWNED_TAURI_HWND.swap(0, Ordering::SeqCst);

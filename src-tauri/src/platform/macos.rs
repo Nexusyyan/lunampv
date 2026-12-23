@@ -6,7 +6,7 @@ use objc2::rc::Retained;
 use objc2::MainThreadMarker;
 use objc2_app_kit::{
     NSAutoresizingMaskOptions, NSColor, NSView, NSVisualEffectBlendingMode,
-    NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView, NSWindow,
+    NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView, NSWindow, NSWindowButton,
     NSWindowOrderingMode,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
@@ -28,6 +28,11 @@ pub fn setup_video_host(window: &WebviewWindow) -> Result<OverlaySetupResult, St
         .contentView()
         .ok_or_else(|| "NSWindow has no contentView".to_string())?;
 
+    content_view.setWantsLayer(true);
+    if let Some(content_layer) = content_view.layer() {
+        content_layer.setMasksToBounds(true);
+    }
+
     let bounds = content_view.bounds();
     let video_host = NSView::initWithFrame(mtm.alloc::<NSView>(), bounds);
     video_host.setWantsLayer(true);
@@ -38,6 +43,7 @@ pub fn setup_video_host(window: &WebviewWindow) -> Result<OverlaySetupResult, St
     if let Some(layer) = video_host.layer() {
         let black = NSColor::blackColor().CGColor();
         layer.setBackgroundColor(Some(&black));
+        layer.setMasksToBounds(true);
     }
 
     // Place videoHostView strictly beneath WKWebView so mpv's host.addSubview(EmbeddedView)
@@ -79,14 +85,54 @@ pub fn setup_video_host(window: &WebviewWindow) -> Result<OverlaySetupResult, St
     let glass_ptr = Retained::as_ptr(&glass_view) as usize;
     GLASS_VIEW_PTR.store(glass_ptr, Ordering::SeqCst);
 
-    // Dark base backing eliminates startup white flash and keeps cinema corners clean.
+    // Dark base backing eliminates startup white flash and keeps native rounded chrome clean.
     ns_window.setBackgroundColor(Some(&NSColor::blackColor()));
+    ns_window.setHasShadow(true);
+    ns_window.invalidateShadow();
 
     Ok(OverlaySetupResult {
         wid,
         overlay_mode: "macos-subview".to_string(),
         native_glass_supported: true,
     })
+}
+
+pub fn invalidate_shadow(window: &WebviewWindow) {
+    let win = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        let Ok(ns_window_raw) = win.ns_window() else {
+            return;
+        };
+        let ns_window = unsafe { &*(ns_window_raw as *const NSWindow) };
+        ns_window.setHasShadow(true);
+        ns_window.invalidateShadow();
+    });
+}
+
+pub fn set_traffic_lights_hidden(window: &WebviewWindow, hidden: bool) -> Result<(), String> {
+    let win = window.clone();
+    window
+        .run_on_main_thread(move || {
+            let effective_hidden = if hidden {
+                !win.is_fullscreen().unwrap_or(false)
+            } else {
+                false
+            };
+            let Ok(ns_window_raw) = win.ns_window() else {
+                return;
+            };
+            let ns_window = unsafe { &*(ns_window_raw as *const NSWindow) };
+            for kind in [
+                NSWindowButton::CloseButton,
+                NSWindowButton::MiniaturizeButton,
+                NSWindowButton::ZoomButton,
+            ] {
+                if let Some(btn) = ns_window.standardWindowButton(kind) {
+                    btn.setHidden(effective_hidden);
+                }
+            }
+        })
+        .map_err(|e| format!("failed to update traffic light visibility: {e}"))
 }
 
 pub fn set_native_glass_rect(window: &WebviewWindow, rect: GlassRect) -> Result<bool, String> {

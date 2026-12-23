@@ -23,7 +23,7 @@
         "transparent": true,
         "resizable": true,
         "center": true,
-        "visible": true
+        "visible": false
       }
     ],
     "security": {

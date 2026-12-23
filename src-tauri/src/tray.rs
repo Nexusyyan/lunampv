@@ -15,6 +15,8 @@ use tauri::{
 pub const TRAY_ID: &str = "lunampv-tray";
 pub const TRAY_POPUP_LABEL: &str = "tray-popup";
 pub const TRAY_POPUP_WIDTH: f64 = 308.0;
+pub const TRAY_POPUP_HEIGHT_IDLE: f64 = 196.0;
+pub const TRAY_POPUP_HEIGHT_IDLE_WITH_PLUGIN: f64 = 238.0;
 pub const TRAY_POPUP_HEIGHT: f64 = 320.0;
 pub const TRAY_POPUP_HEIGHT_WITH_PLUGIN: f64 = 362.0;
 const POPUP_MARGIN_LOGICAL: f64 = 10.0;
@@ -72,6 +74,7 @@ pub struct TraySyncState {
     pub time_pos: f64,
     pub duration: f64,
     pub plugin_status: Option<String>,
+    pub plugin_icon: Option<String>,
     pub theme: String,
     pub locale: String,
     pub warning: bool,
@@ -86,6 +89,7 @@ impl Default for TraySyncState {
             time_pos: 0.0,
             duration: 0.0,
             plugin_status: None,
+            plugin_icon: None,
             theme: if platform::is_system_dark_mode() {
                 "dark".to_string()
             } else {
@@ -471,16 +475,18 @@ fn toggle_tray_popover(app: AppHandle, anchor_x: f64, anchor_y: f64) {
     });
 }
 
-fn desired_popup_height(state: &TraySyncState) -> f64 {
-    if state
+pub fn desired_popup_height(state: &TraySyncState) -> f64 {
+    let has_plugin = state
         .plugin_status
         .as_deref()
         .map(str::trim)
-        .is_some_and(|s| !s.is_empty())
-    {
-        TRAY_POPUP_HEIGHT_WITH_PLUGIN
-    } else {
-        TRAY_POPUP_HEIGHT
+        .is_some_and(|s| !s.is_empty());
+    let has_media = state.has_media || !state.title.trim().is_empty();
+    match (has_media, has_plugin) {
+        (true, true) => TRAY_POPUP_HEIGHT_WITH_PLUGIN,
+        (true, false) => TRAY_POPUP_HEIGHT,
+        (false, true) => TRAY_POPUP_HEIGHT_IDLE_WITH_PLUGIN,
+        (false, false) => TRAY_POPUP_HEIGHT_IDLE,
     }
 }
 
@@ -684,6 +690,41 @@ mod tests {
         let (x, y) = compute_tray_popup_position(2900.0, 36.0, 0, 74, 3024, 1890, 616, 640, 2.0);
         assert_eq!(x, 2388);
         assert_eq!(y, 94);
+    }
+
+    #[test]
+    fn desired_popup_height_shrinks_cleanly_when_idle() {
+        let idle = TraySyncState::default();
+        assert_eq!(desired_popup_height(&idle), TRAY_POPUP_HEIGHT_IDLE);
+
+        let idle_plugin = TraySyncState {
+            plugin_status: Some("Quality Lab: Anime4K".to_string()),
+            ..TraySyncState::default()
+        };
+        assert_eq!(
+            desired_popup_height(&idle_plugin),
+            TRAY_POPUP_HEIGHT_IDLE_WITH_PLUGIN
+        );
+
+        let active = TraySyncState {
+            has_media: true,
+            title: "Sample.mp4".to_string(),
+            ..TraySyncState::default()
+        };
+        assert_eq!(desired_popup_height(&active), TRAY_POPUP_HEIGHT);
+
+        let active_plugin = TraySyncState {
+            has_media: true,
+            title: "Sample.mp4".to_string(),
+            plugin_status: Some("Quality Lab: Anime4K".to_string()),
+            ..TraySyncState::default()
+        };
+        assert_eq!(
+            desired_popup_height(&active_plugin),
+            TRAY_POPUP_HEIGHT_WITH_PLUGIN
+        );
+        assert!(desired_popup_height(&idle) < desired_popup_height(&active));
+        assert!(desired_popup_height(&idle_plugin) < desired_popup_height(&active_plugin));
     }
 
     #[test]

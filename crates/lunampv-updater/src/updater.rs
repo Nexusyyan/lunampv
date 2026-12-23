@@ -105,7 +105,7 @@ impl UpdaterConfig {
             current_version: current_version.into(),
             api_url: GITHUB_API_LATEST_URL.to_string(),
             allowed_web_prefix: GITHUB_REPO_WEB_PREFIX.to_string(),
-            proxy_fallback_enabled: true,
+            proxy_fallback_enabled: false,
             proxy_prefixes: DEFAULT_PROXY_PREFIXES
                 .iter()
                 .map(|s| (*s).to_string())
@@ -990,6 +990,20 @@ mod tests {
         assert!(res.update_available);
         assert_eq!(res.latest_version.as_deref(), Some("0.3.0"));
         handle.abort();
+    }
+
+    #[test]
+    fn default_config_disables_mirror_prefix_fallback() {
+        let tmp = TempDir::new().expect("tempdir");
+        assert!(DEFAULT_PROXY_PREFIXES.is_empty());
+        let cfg = UpdaterConfig::for_app("0.1.0", tmp.path().to_path_buf());
+        assert!(!cfg.proxy_fallback_enabled);
+        assert!(cfg.proxy_prefixes.is_empty());
+        let updater = Updater::new(cfg);
+        assert_eq!(
+            updater.candidate_urls("https://api.github.com/repos/Nexusyyan/lunampv/releases/latest"),
+            vec!["https://api.github.com/repos/Nexusyyan/lunampv/releases/latest".to_string()]
+        );
     }
 
     #[tokio::test]

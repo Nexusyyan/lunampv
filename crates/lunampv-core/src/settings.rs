@@ -11,6 +11,10 @@ pub const MAX_VOLUME: f64 = 150.0;
 pub const DEFAULT_SPEED: f64 = 1.0;
 pub const MIN_SPEED: f64 = 0.25;
 pub const MAX_SPEED: f64 = 4.0;
+pub const MIN_WINDOW_WIDTH: u32 = 680;
+pub const MAX_WINDOW_WIDTH: u32 = 7680;
+pub const MIN_WINDOW_HEIGHT: u32 = 420;
+pub const MAX_WINDOW_HEIGHT: u32 = 4320;
 
 fn default_schema_version() -> u32 {
     SETTINGS_SCHEMA_VERSION
@@ -97,10 +101,21 @@ pub struct AppSettings {
     pub speed: f64,
     #[serde(default)]
     pub muted: bool,
-    #[serde(default = "default_true", alias = "updateProxyEnabled")]
+    /// Deprecated: retained only for backwards-compatible deserialization of legacy settings.json.
+    #[serde(default, alias = "updateProxyEnabled")]
     pub update_proxy_enabled: bool,
     #[serde(default, alias = "customMpvOptions")]
     pub custom_mpv_options: Vec<String>,
+    #[serde(default, alias = "windowX")]
+    pub window_x: Option<i32>,
+    #[serde(default, alias = "windowY")]
+    pub window_y: Option<i32>,
+    #[serde(default, alias = "windowWidth")]
+    pub window_width: Option<u32>,
+    #[serde(default, alias = "windowHeight")]
+    pub window_height: Option<u32>,
+    #[serde(default, alias = "windowMaximized")]
+    pub window_maximized: bool,
 }
 
 impl Default for AppSettings {
@@ -121,8 +136,13 @@ impl Default for AppSettings {
             volume: DEFAULT_VOLUME,
             speed: DEFAULT_SPEED,
             muted: false,
-            update_proxy_enabled: true,
+            update_proxy_enabled: false,
             custom_mpv_options: Vec::new(),
+            window_x: None,
+            window_y: None,
+            window_width: None,
+            window_height: None,
+            window_maximized: false,
         }
     }
 }
@@ -169,6 +189,16 @@ pub struct SettingsPatch {
     pub update_proxy_enabled: Option<bool>,
     #[serde(alias = "customMpvOptions")]
     pub custom_mpv_options: Option<Vec<String>>,
+    #[serde(alias = "windowX")]
+    pub window_x: Option<i32>,
+    #[serde(alias = "windowY")]
+    pub window_y: Option<i32>,
+    #[serde(alias = "windowWidth")]
+    pub window_width: Option<u32>,
+    #[serde(alias = "windowHeight")]
+    pub window_height: Option<u32>,
+    #[serde(alias = "windowMaximized")]
+    pub window_maximized: Option<bool>,
 }
 
 impl AppSettings {
@@ -221,6 +251,21 @@ impl AppSettings {
         }
         if let Some(v) = patch.custom_mpv_options {
             self.custom_mpv_options = v;
+        }
+        if let Some(v) = patch.window_x {
+            self.window_x = Some(v);
+        }
+        if let Some(v) = patch.window_y {
+            self.window_y = Some(v);
+        }
+        if let Some(v) = patch.window_width {
+            self.window_width = Some(v);
+        }
+        if let Some(v) = patch.window_height {
+            self.window_height = Some(v);
+        }
+        if let Some(v) = patch.window_maximized {
+            self.window_maximized = v;
         }
         self.sanitize();
     }
@@ -302,6 +347,13 @@ impl AppSettings {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
             .collect();
+
+        self.window_width = self
+            .window_width
+            .map(|w| w.clamp(MIN_WINDOW_WIDTH, MAX_WINDOW_WIDTH));
+        self.window_height = self
+            .window_height
+            .map(|h| h.clamp(MIN_WINDOW_HEIGHT, MAX_WINDOW_HEIGHT));
     }
 
     /// Resolve effective platform-aware hwdec string for libmpv initialization.

@@ -8,16 +8,53 @@ mod tray;
 
 #[cfg(target_os = "macos")]
 use commands::OpenMediaPayload;
-use lunampv_core::CoreStore;
+use lunampv_core::{
+    AppSettings, CoreStore, MAX_WINDOW_HEIGHT, MAX_WINDOW_WIDTH, MIN_WINDOW_HEIGHT,
+    MIN_WINDOW_WIDTH, SettingsPatch,
+};
 use lunampv_mpv::MpvController;
 use lunampv_plugin::{PluginHost, WsEvent};
 use lunampv_updater::UpdateCheckResult;
 use serde::Serialize;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
+use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, RunEvent, WebviewWindow, WindowEvent};
 use thumbnails::ThumbnailExtractor;
 use tray::TrayStateStore;
+
+const DEFAULT_WINDOW_WIDTH: u32 = 1280;
+const DEFAULT_WINDOW_HEIGHT: u32 = 720;
+const WINDOW_BOUNDS_DEBOUNCE_MS: u64 = 400;
+const MPV_SHUTDOWN_TIMEOUT_SECS: u64 = 3;
+
+const EXIT_IDLE: u8 = 0;
+const EXIT_SHUTTING_DOWN: u8 = 1;
+const EXIT_READY: u8 = 2;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CachedWindowBounds {
+    pub x: Option<i32>,
+    pub y: Option<i32>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub maximized: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MonitorWorkArea {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub is_primary: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RestoredWindowRect {
+    pub size: Option<(u32, u32)>,
+    pub position: Option<(i32, i32)>,
+}
 
 #[derive(Debug, Clone, Default)]
 struct CliArgs {
@@ -56,6 +93,11 @@ pub struct AppState {
     pub overlay_mode: String,
     pub last_update_check: Mutex<Option<UpdateCheckResult>>,
     pending_open_media: Mutex<Option<String>>,
+    window_bounds_restored: AtomicBool,
+    last_window_bounds: Mutex<CachedWindowBounds>,
+    bounds_save_seq: AtomicU64,
+    exit_state: AtomicU8,
+    close_in_progress: AtomicBool,
 }
 
 impl AppState {
@@ -152,6 +194,374 @@ fn handle_external_media_open(app: &AppHandle, path: String) {
     }
 }
 
+fn rect_intersection_area(x: i32, y: i32, w: u32, h: u32, mon: MonitorWorkArea) -> i64 {
+    let left = i64::from(x).max(i64::from(mon.x));
+    let top = i64::from(y).max(i64::from(mon.y));
+    let right = (i64::from(x) + i64::from(w)).min(i64::from(mon.x) + i64::from(mon.width));
+    let bottom = (i64::from(y) + i64::from(h)).min(i64::from(mon.y) + i64::from(mon.height));
+    if right <= left || bottom <= top {
+        0
+    } else {
+        (right - left) * (bottom - top)
+    }
+}
+
+pub fn compute_restored_window_rect(
+    saved_x: Option<i32>,
+    saved_y: Option<i32>,
+    saved_w: Option<u32>,
+    saved_h: Option<u32>,
+    monitors: &[MonitorWorkArea],
+) -> RestoredWindowRect {
+    let has_saved_size = saved_w.is_some() && saved_h.is_some();
+    let has_saved_pos = saved_x.is_some() && saved_y.is_some();
+    if !has_saved_size && !has_saved_pos {
+        return RestoredWindowRect::default();
+    }
+
+    let desired_w = saved_w
+        .unwrap_or(DEFAULT_WINDOW_WIDTH)
+        .clamp(MIN_WINDOW_WIDTH, MAX_WINDOW_WIDTH);
+    let desired_h = saved_h
+        .unwrap_or(DEFAULT_WINDOW_HEIGHT)
+        .clamp(MIN_WINDOW_HEIGHT, MAX_WINDOW_HEIGHT);
+
+    if monitors.is_empty() {
+        return RestoredWindowRect {
+            size: Some((desired_w, desired_h)),
+            position: match (saved_x, saved_y) {
+                (Some(x), Some(y)) => Some((x, y)),
+                _ => None,
+            },
+        };
+    }
+
+    let primary = monitors
+        .iter()
+        .copied()
+        .find(|m| m.is_primary)
+        .unwrap_or(monitors[0]);
+
+    if let (Some(x), Some(y)) = (saved_x, saved_y) {
+        let best_monitor = monitors
+            .iter()
+            .copied()
+            .filter_map(|m| {
+                let area = rect_intersection_area(x, y, desired_w, desired_h, m);
+                if area > 0 { Some((area, m)) } else { None }
+            })
+            .max_by_key(|(area, _)| *area)
+            .map(|(_, m)| m);
+
+        if let Some(mon) = best_monitor {
+            let max_w = mon.width.max(1);
+            let max_h = mon.height.max(1);
+            let w = desired_w.min(max_w).max(MIN_WINDOW_WIDTH.min(max_w));
+            let h = desired_h.min(max_h).max(MIN_WINDOW_HEIGHT.min(max_h));
+            let max_x = mon.x.saturating_add((max_w.saturating_sub(w)) as i32);
+            let max_y = mon.y.saturating_add((max_h.saturating_sub(h)) as i32);
+            let clamped_x = x.clamp(mon.x, max_x.max(mon.x));
+            let clamped_y = y.clamp(mon.y, max_y.max(mon.y));
+            return RestoredWindowRect {
+                size: Some((w, h)),
+                position: Some((clamped_x, clamped_y)),
+            };
+        }
+
+        // Saved rect does not intersect any active monitor (e.g. external display disconnected):
+        // clamp size to primary work area and center safely on screen.
+        let max_w = primary.width.max(1);
+        let max_h = primary.height.max(1);
+        let w = desired_w.min(max_w).max(MIN_WINDOW_WIDTH.min(max_w));
+        let h = desired_h.min(max_h).max(MIN_WINDOW_HEIGHT.min(max_h));
+        let centered_x = primary
+            .x
+            .saturating_add(((max_w.saturating_sub(w)) / 2) as i32);
+        let centered_y = primary
+            .y
+            .saturating_add(((max_h.saturating_sub(h)) / 2) as i32);
+        return RestoredWindowRect {
+            size: Some((w, h)),
+            position: Some((centered_x, centered_y)),
+        };
+    }
+
+    let max_w = primary.width.max(1);
+    let max_h = primary.height.max(1);
+    let w = desired_w.min(max_w).max(MIN_WINDOW_WIDTH.min(max_w));
+    let h = desired_h.min(max_h).max(MIN_WINDOW_HEIGHT.min(max_h));
+    RestoredWindowRect {
+        size: Some((w, h)),
+        position: None,
+    }
+}
+
+fn restore_main_window_bounds(
+    window: &WebviewWindow,
+    settings: &AppSettings,
+) -> CachedWindowBounds {
+    let primary_pos = window
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .map(|m| *m.position());
+    let monitors: Vec<MonitorWorkArea> = window
+        .available_monitors()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|m| {
+            let scale = if m.scale_factor().is_finite() && m.scale_factor() > 0.0 {
+                m.scale_factor()
+            } else {
+                1.0
+            };
+            let work = m.work_area();
+            let is_primary = primary_pos.is_some_and(|p| p == *m.position());
+            MonitorWorkArea {
+                x: (f64::from(work.position.x) / scale).round() as i32,
+                y: (f64::from(work.position.y) / scale).round() as i32,
+                width: (f64::from(work.size.width) / scale).round().max(1.0) as u32,
+                height: (f64::from(work.size.height) / scale).round().max(1.0) as u32,
+                is_primary,
+            }
+        })
+        .collect();
+
+    let restored = compute_restored_window_rect(
+        settings.window_x,
+        settings.window_y,
+        settings.window_width,
+        settings.window_height,
+        &monitors,
+    );
+
+    if let Some((w, h)) = restored.size {
+        let _ = window.set_size(LogicalSize::new(f64::from(w), f64::from(h)));
+    }
+    if let Some((x, y)) = restored.position {
+        let _ = window.set_position(LogicalPosition::new(f64::from(x), f64::from(y)));
+    } else {
+        let _ = window.center();
+    }
+
+    CachedWindowBounds {
+        x: restored.position.map(|(x, _)| x).or(settings.window_x),
+        y: restored.position.map(|(_, y)| y).or(settings.window_y),
+        width: restored.size.map(|(w, _)| w).or(settings.window_width),
+        height: restored.size.map(|(_, h)| h).or(settings.window_height),
+        maximized: settings.window_maximized,
+    }
+}
+
+fn capture_logical_window_bounds(window: &WebviewWindow) -> Option<(i32, i32, u32, u32)> {
+    let scale = window
+        .scale_factor()
+        .ok()
+        .filter(|s| s.is_finite() && *s > 0.0)
+        .unwrap_or(1.0);
+    let pos = window.outer_position().ok()?;
+    let size = window.inner_size().ok()?;
+    if size.width == 0 || size.height == 0 {
+        return None;
+    }
+    let logical_x = (f64::from(pos.x) / scale).round() as i32;
+    let logical_y = (f64::from(pos.y) / scale).round() as i32;
+    let logical_w = (f64::from(size.width) / scale).round() as u32;
+    let logical_h = (f64::from(size.height) / scale).round() as u32;
+    if logical_w < MIN_WINDOW_WIDTH / 2 || logical_h < MIN_WINDOW_HEIGHT / 2 {
+        return None;
+    }
+    Some((
+        logical_x,
+        logical_y,
+        logical_w.clamp(MIN_WINDOW_WIDTH, MAX_WINDOW_WIDTH),
+        logical_h.clamp(MIN_WINDOW_HEIGHT, MAX_WINDOW_HEIGHT),
+    ))
+}
+
+fn update_cached_window_bounds(window: &WebviewWindow, state: &AppState) -> bool {
+    if window.is_fullscreen().unwrap_or(false) || window.is_minimized().unwrap_or(false) {
+        return false;
+    }
+    let maximized = window.is_maximized().unwrap_or(false);
+    if let Ok(mut guard) = state.last_window_bounds.lock() {
+        if maximized {
+            guard.maximized = true;
+            return true;
+        }
+        if let Some((x, y, w, h)) = capture_logical_window_bounds(window) {
+            guard.x = Some(x);
+            guard.y = Some(y);
+            guard.width = Some(w);
+            guard.height = Some(h);
+            guard.maximized = false;
+            return true;
+        }
+    }
+    false
+}
+
+fn schedule_debounced_window_bounds_save(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let seq = state.bounds_save_seq.fetch_add(1, Ordering::SeqCst) + 1;
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(WINDOW_BOUNDS_DEBOUNCE_MS)).await;
+        let state = app_clone.state::<AppState>();
+        if state.bounds_save_seq.load(Ordering::SeqCst) != seq {
+            return;
+        }
+        let Some(bounds) = state.last_window_bounds.lock().ok().map(|g| *g) else {
+            return;
+        };
+        if bounds.width.is_none() && bounds.height.is_none() && !bounds.maximized {
+            return;
+        }
+        let store = Arc::clone(&state.store);
+        let patch = SettingsPatch {
+            window_x: bounds.x,
+            window_y: bounds.y,
+            window_width: bounds.width,
+            window_height: bounds.height,
+            window_maximized: Some(bounds.maximized),
+            ..SettingsPatch::default()
+        };
+        let _ = tauri::async_runtime::spawn_blocking(move || store.update_settings(patch)).await;
+    });
+}
+
+pub fn persist_main_window_and_playback_state(app: &AppHandle) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+
+    if state.window_bounds_restored.load(Ordering::SeqCst)
+        && let Some(window) = app.get_webview_window("main")
+    {
+        let _ = update_cached_window_bounds(&window, &state);
+    }
+
+    let mut patch = SettingsPatch::default();
+    let mut has_changes = false;
+
+    if let Ok(bounds) = state.last_window_bounds.lock()
+        && (bounds.x.is_some()
+            || bounds.y.is_some()
+            || bounds.width.is_some()
+            || bounds.height.is_some()
+            || bounds.maximized)
+    {
+        patch.window_x = bounds.x;
+        patch.window_y = bounds.y;
+        patch.window_width = bounds.width;
+        patch.window_height = bounds.height;
+        patch.window_maximized = Some(bounds.maximized);
+        has_changes = true;
+    }
+
+    if state.mpv.is_initialized() {
+        let telemetry = state.mpv.telemetry();
+        if telemetry.initialized {
+            if telemetry.volume.is_finite() {
+                patch.volume = Some(telemetry.volume);
+            }
+            if telemetry.speed.is_finite() && telemetry.speed > 0.0 {
+                patch.speed = Some(telemetry.speed);
+            }
+            patch.muted = Some(telemetry.mute);
+            has_changes = true;
+        }
+    }
+
+    if has_changes {
+        let _ = state.store.update_settings(patch);
+    }
+}
+
+/// Persists window + playback state and tears down libmpv off the main thread so macOS
+/// `MacCommon.uninit` (`dispatch_sync(main_queue)`) never deadlocks against `NSApplication terminate:`.
+///
+/// Returns `true` when exit has been deferred to a background shutdown thread (callers inside
+/// `RunEvent::ExitRequested` should call `api.prevent_exit()`), or `false` when it is safe to
+/// exit immediately.
+pub fn request_graceful_exit(app: &AppHandle, exit_code: i32) -> bool {
+    let Some(state) = app.try_state::<AppState>() else {
+        return false;
+    };
+
+    match state.exit_state.load(Ordering::SeqCst) {
+        EXIT_READY => return false,
+        EXIT_SHUTTING_DOWN => return true,
+        _ => {}
+    }
+
+    if state
+        .exit_state
+        .compare_exchange(
+            EXIT_IDLE,
+            EXIT_SHUTTING_DOWN,
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        )
+        .is_err()
+    {
+        return state.exit_state.load(Ordering::SeqCst) != EXIT_READY;
+    }
+
+    persist_main_window_and_playback_state(app);
+    tray::hide_tray_popover(app);
+    if let Some(main_win) = app.get_webview_window("main") {
+        let _ = main_win.hide();
+    }
+
+    let needs_async_mpv_shutdown =
+        state.mpv.is_initialized() || state.close_in_progress.load(Ordering::SeqCst);
+    if !needs_async_mpv_shutdown {
+        state.plugins.ws.close_all();
+        platform::cleanup_overlay();
+        state.exit_state.store(EXIT_READY, Ordering::SeqCst);
+        return false;
+    }
+
+    let mpv = Arc::clone(&state.mpv);
+    let plugins = Arc::clone(&state.plugins);
+    let app_for_exit = app.clone();
+    let spawn_res = std::thread::Builder::new()
+        .name("lunampv-graceful-exit".to_string())
+        .spawn(move || {
+            let (done_tx, done_rx) = std::sync::mpsc::channel();
+            let mpv_worker = Arc::clone(&mpv);
+            let _ = std::thread::Builder::new()
+                .name("lunampv-mpv-shutdown".to_string())
+                .spawn(move || {
+                    mpv_worker.shutdown();
+                    let _ = done_tx.send(());
+                });
+
+            let completed = done_rx
+                .recv_timeout(std::time::Duration::from_secs(MPV_SHUTDOWN_TIMEOUT_SECS))
+                .is_ok();
+            plugins.ws.close_all();
+            if let Some(st) = app_for_exit.try_state::<AppState>() {
+                st.exit_state.store(EXIT_READY, Ordering::SeqCst);
+            }
+            if completed {
+                app_for_exit.exit(exit_code);
+            } else {
+                std::process::exit(exit_code);
+            }
+        });
+
+    if spawn_res.is_err() {
+        state.plugins.ws.close_all();
+        platform::cleanup_overlay();
+        state.exit_state.store(EXIT_READY, Ordering::SeqCst);
+        return false;
+    }
+
+    true
+}
+
 pub fn run() {
     let cli = CliArgs::parse();
 
@@ -171,6 +581,7 @@ pub fn run() {
             let window = app
                 .get_webview_window("main")
                 .ok_or("main window missing")?;
+            let initial_bounds = restore_main_window_bounds(&window, &settings);
             let overlay = platform::setup_video_host(&window, &requested_overlay)?;
 
             let tray_store = TrayStateStore::default();
@@ -231,21 +642,94 @@ pub fn run() {
                 overlay_mode: overlay.overlay_mode,
                 last_update_check: Mutex::new(None),
                 pending_open_media: Mutex::new(cli.initial_media_path.clone()),
+                window_bounds_restored: AtomicBool::new(false),
+                last_window_bounds: Mutex::new(initial_bounds),
+                bounds_save_seq: AtomicU64::new(0),
+                exit_state: AtomicU8::new(EXIT_IDLE),
+                close_in_progress: AtomicBool::new(false),
             };
             app.manage(state);
 
             tray::setup_tray(app.handle())?;
 
+            let _ = window.show();
+            if settings.window_maximized {
+                let _ = window.maximize();
+            }
+            platform::invalidate_shadow(&window);
+            app.state::<AppState>()
+                .window_bounds_restored
+                .store(true, Ordering::SeqCst);
+
             Ok(())
         })
         .on_window_event(|window, event| {
-            if window.label() == "main"
-                && let WindowEvent::Destroyed = event
-            {
-                let state = window.app_handle().state::<AppState>();
-                state.mpv.shutdown();
-                state.plugins.ws.close_all();
-                platform::cleanup_overlay();
+            if window.label() != "main" {
+                return;
+            }
+            match event {
+                WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+                    let app = window.app_handle();
+                    let state = app.state::<AppState>();
+                    if !state.window_bounds_restored.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    if let Some(webview) = app.get_webview_window("main")
+                        && update_cached_window_bounds(&webview, &state)
+                    {
+                        schedule_debounced_window_bounds_save(app);
+                    }
+                }
+                WindowEvent::CloseRequested { api, .. } => {
+                    let app = window.app_handle();
+                    persist_main_window_and_playback_state(app);
+                    let state = app.state::<AppState>();
+                    if state.mpv.is_initialized() {
+                        api.prevent_close();
+                        let _ = window.hide();
+                        if state
+                            .close_in_progress
+                            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                            .is_ok()
+                        {
+                            let mpv = Arc::clone(&state.mpv);
+                            let app_for_close = app.clone();
+                            let _ = std::thread::Builder::new()
+                                .name("lunampv-close-shutdown".to_string())
+                                .spawn(move || {
+                                    mpv.shutdown();
+                                    if let Some(st) = app_for_close.try_state::<AppState>() {
+                                        st.close_in_progress.store(false, Ordering::SeqCst);
+                                        if st.exit_state.load(Ordering::SeqCst) != EXIT_IDLE {
+                                            return;
+                                        }
+                                    }
+                                    let app_for_main = app_for_close.clone();
+                                    let _ = app_for_close.run_on_main_thread(move || {
+                                        if let Some(main_win) =
+                                            app_for_main.get_webview_window("main")
+                                        {
+                                            let _ = main_win.destroy();
+                                        }
+                                    });
+                                });
+                        }
+                    }
+                }
+                WindowEvent::Destroyed => {
+                    let state = window.app_handle().state::<AppState>();
+                    if state.mpv.is_initialized() {
+                        let mpv = Arc::clone(&state.mpv);
+                        let _ = std::thread::Builder::new()
+                            .name("lunampv-destroyed-shutdown".to_string())
+                            .spawn(move || {
+                                mpv.shutdown();
+                            });
+                    }
+                    state.plugins.ws.close_all();
+                    platform::cleanup_overlay();
+                }
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -265,6 +749,7 @@ pub fn run() {
             commands::window_set_native_glass_rect,
             commands::window_set_win_backdrop,
             commands::window_toggle_fullscreen,
+            commands::window_set_traffic_lights_hidden,
             commands::window_show_main,
             commands::app_pick_media_file,
             commands::app_pick_subtitle_file,
@@ -318,12 +803,105 @@ pub fn run() {
                 }
             }
         }
+        RunEvent::ExitRequested { code, api, .. } => {
+            if request_graceful_exit(app_handle, code.unwrap_or(0)) {
+                api.prevent_exit();
+            }
+        }
         RunEvent::Exit => {
-            let state = app_handle.state::<AppState>();
-            state.mpv.shutdown();
-            state.plugins.ws.close_all();
-            platform::cleanup_overlay();
+            if let Some(state) = app_handle.try_state::<AppState>() {
+                if state.exit_state.load(Ordering::SeqCst) == EXIT_IDLE {
+                    persist_main_window_and_playback_state(app_handle);
+                }
+                state.plugins.ws.close_all();
+                platform::cleanup_overlay();
+                // On macOS, NSApplication terminate: invokes applicationWillTerminate: -> RunEvent::Exit
+                // directly without RunEvent::ExitRequested, then drops the event callback on the main
+                // thread. If libmpv is still initialized here, running MpvController::drop() on the
+                // main thread deadlocks against MacCommon.uninit's dispatch_sync(main_queue).
+                // Keep the Arc alive through process exit so the OS reclaims it cleanly without hang.
+                if state.mpv.is_initialized()
+                    || state.close_in_progress.load(Ordering::SeqCst)
+                {
+                    std::mem::forget(Arc::clone(&state.mpv));
+                }
+            }
         }
         _ => {}
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restore_window_rect_keeps_in_bounds_geometry_exact() {
+        let monitors = vec![MonitorWorkArea {
+            x: 0,
+            y: 37,
+            width: 1512,
+            height: 945,
+            is_primary: true,
+        }];
+        let restored =
+            compute_restored_window_rect(Some(120), Some(90), Some(1120), Some(660), &monitors);
+        assert_eq!(restored.size, Some((1120, 660)));
+        assert_eq!(restored.position, Some((120, 90)));
+    }
+
+    #[test]
+    fn restore_window_rect_clamps_partially_offscreen_window_into_work_area() {
+        let monitors = vec![MonitorWorkArea {
+            x: 0,
+            y: 37,
+            width: 1512,
+            height: 945,
+            is_primary: true,
+        }];
+        let restored =
+            compute_restored_window_rect(Some(900), Some(10), Some(1000), Some(600), &monitors);
+        assert_eq!(restored.size, Some((1000, 600)));
+        assert_eq!(restored.position, Some((512, 37)));
+    }
+
+    #[test]
+    fn restore_window_rect_centers_on_primary_when_external_monitor_disconnected() {
+        let monitors = vec![MonitorWorkArea {
+            x: 0,
+            y: 37,
+            width: 1512,
+            height: 945,
+            is_primary: true,
+        }];
+        // Saved on a disconnected external monitor at x=2200.
+        let restored =
+            compute_restored_window_rect(Some(2200), Some(100), Some(1120), Some(660), &monitors);
+        assert_eq!(restored.size, Some((1120, 660)));
+        assert_eq!(restored.position, Some((196, 179)));
+    }
+
+    #[test]
+    fn restore_window_rect_selects_secondary_monitor_with_largest_overlap() {
+        let monitors = vec![
+            MonitorWorkArea {
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1040,
+                is_primary: true,
+            },
+            MonitorWorkArea {
+                x: 1920,
+                y: 0,
+                width: 2560,
+                height: 1400,
+                is_primary: false,
+            },
+        ];
+        let restored =
+            compute_restored_window_rect(Some(2100), Some(120), Some(1280), Some(720), &monitors);
+        assert_eq!(restored.size, Some((1280, 720)));
+        assert_eq!(restored.position, Some((2100, 120)));
+    }
 }

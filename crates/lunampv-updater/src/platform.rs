@@ -12,7 +12,7 @@ pub const GITHUB_API_LATEST_URL: &str =
     "https://api.github.com/repos/Nexusyyan/lunampv/releases/latest";
 pub const GITHUB_REPO_WEB_PREFIX: &str = "https://github.com/Nexusyyan/lunampv";
 pub const CHECKSUMS_ASSET_NAME: &str = "SHA256SUMS.txt";
-pub const DEFAULT_PROXY_PREFIXES: &[&str] = &["https://gh-proxy.com/"];
+pub const DEFAULT_PROXY_PREFIXES: &[&str] = &[];
 
 /// Supported desktop update targets matching `.github/workflows/release.yml`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
