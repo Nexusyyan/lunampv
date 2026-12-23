@@ -19,10 +19,19 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const SNAPSHOT_REFRESH_INTERVAL: Duration = Duration::from_millis(250);
+const SNAPSHOT_REFRESH_ACTIVE: Duration = Duration::from_millis(100);
+const SNAPSHOT_REFRESH_IDLE: Duration = Duration::from_millis(250);
+const MEDIA_STATS_TIMEOUT: Duration = Duration::from_secs(2);
 const BENCHMARK_SAMPLE_INTERVAL: Duration = Duration::from_millis(200);
+
+fn now_unix_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}
 
 enum WorkerMsg {
     OpenFile {
@@ -164,8 +173,8 @@ impl MpvInstance {
         // (avoids HTTP/2 framing stalls and dual-stream DASH timeouts on edge CDNs).
         inst.set_option_best_effort("curl-enabled", "no");
         inst.set_option_best_effort("network-timeout", "20");
-        // Generous demuxer cache & readahead prevents 4K DASH/HTTPS micro-stalls and frame drops.
-        inst.set_option_best_effort("cache", "yes");
+        // Generous demuxer cache & readahead for online streams without bloating local 4K RAM.
+        inst.set_option_best_effort("cache", "auto");
         inst.set_option_best_effort("demuxer-max-bytes", "256MiB");
         inst.set_option_best_effort("demuxer-max-back-bytes", "64MiB");
         inst.set_option_best_effort("demuxer-readahead-secs", "60");
@@ -627,11 +636,26 @@ impl MpvInstance {
             eof_reached: self.get_bool("eof-reached"),
             idle_active: self.get_bool("idle-active"),
             path: self.get_string("path"),
+            captured_at_ms: now_unix_ms(),
             last_error: self.last_error.clone(),
         }
     }
 
     fn media_stats(&self) -> MpvMediaStats {
+        let cache_state = self.get_property_json("demuxer-cache-state").ok();
+        let cache_fw_bytes = cache_state
+            .as_ref()
+            .and_then(|v| v.get("fw-bytes"))
+            .and_then(|v| v.as_i64())
+            .filter(|&b| b > 0)
+            .unwrap_or_else(|| self.get_i64("demuxer-cache-state/fw-bytes"));
+        let cache_duration = cache_state
+            .as_ref()
+            .and_then(|v| v.get("cache-duration"))
+            .and_then(|v| v.as_f64())
+            .filter(|d| d.is_finite() && *d > 0.0)
+            .unwrap_or_else(|| self.get_f64_or("demuxer-cache-duration", 0.0));
+
         MpvMediaStats {
             file_format: self.get_string("file-format"),
             file_size: self.get_i64("file-size"),
@@ -665,8 +689,8 @@ impl MpvInstance {
             dec_drop: self.get_i64("decoder-frame-drop-count"),
             vo_delayed: self.get_i64("vo-delayed-frame-count"),
             mistimed_frames: self.get_i64("mistimed-frame-count"),
-            cache_duration: self.get_f64_or("demuxer-cache-duration", 0.0),
-            cache_fw_bytes: self.get_i64("demuxer-cache-state/fw-bytes"),
+            cache_duration,
+            cache_fw_bytes,
             cache_buffering_state: self.get_i64("cache-buffering-state"),
             paused_for_cache: self.get_bool("paused-for-cache"),
             glsl_shaders: self.get_string("glsl-shaders"),
@@ -881,12 +905,18 @@ impl MpvController {
         rx.recv().map_err(|_| MpvError::WorkerClosed)
     }
 
-    /// Query extended on-demand playback & codec statistics for the Shift+I HUD overlay.
+    /// Query extended on-demand playback & codec statistics for the Media Info HUD overlay.
     pub fn get_media_stats(&self) -> Result<MpvMediaStats> {
         let ch = self.channel()?;
         let (reply, rx) = mpsc::channel();
         ch.send_and_wake(WorkerMsg::GetMediaStats { reply })?;
-        rx.recv().map_err(|_| MpvError::WorkerClosed)
+        rx.recv_timeout(MEDIA_STATS_TIMEOUT).map_err(|err| match err {
+            mpsc::RecvTimeoutError::Timeout => MpvError::Api {
+                code: -1,
+                message: "timed out querying media stats".to_string(),
+            },
+            mpsc::RecvTimeoutError::Disconnected => MpvError::WorkerClosed,
+        })
     }
 
     pub fn open_file(&self, path: &str, start_time: Option<f64>) -> Result<()> {
@@ -1093,6 +1123,7 @@ fn worker_loop(
 
     let mut active_bench: Option<ActiveBench> = None;
     let mut last_snapshot_at = Instant::now();
+    let mut last_active_playback = false;
 
     loop {
         let mut mutated = false;
@@ -1268,9 +1299,16 @@ fn worker_loop(
             }
         }
 
-        if mutated || last_snapshot_at.elapsed() >= SNAPSHOT_REFRESH_INTERVAL {
+        let refresh_interval = if last_active_playback {
+            SNAPSHOT_REFRESH_ACTIVE
+        } else {
+            SNAPSHOT_REFRESH_IDLE
+        };
+        if mutated || last_snapshot_at.elapsed() >= refresh_interval {
             last_snapshot_at = Instant::now();
-            update_snapshot(&snapshot, &active_gen, worker_gen, inst.telemetry());
+            let current = inst.telemetry();
+            last_active_playback = !current.idle_active && !current.pause && !current.path.is_empty();
+            update_snapshot(&snapshot, &active_gen, worker_gen, current);
         }
 
         inst.drain_events(0.04);

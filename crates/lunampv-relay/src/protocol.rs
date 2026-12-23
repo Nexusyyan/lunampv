@@ -85,10 +85,65 @@ pub enum SyncAction {
     State,
 }
 
+fn is_emoji_base_char(c: char) -> bool {
+    let cp = c as u32;
+    matches!(
+        cp,
+        0x203C
+            | 0x2049
+            | 0x2122
+            | 0x2139
+            | 0x2194..=0x2199
+            | 0x21A9..=0x21AA
+            | 0x231A..=0x231B
+            | 0x2328
+            | 0x23CF
+            | 0x23E9..=0x23F3
+            | 0x23F8..=0x23FA
+            | 0x24C2
+            | 0x25AA..=0x25AB
+            | 0x25B6
+            | 0x25C0
+            | 0x25FB..=0x25FE
+            | 0x2600..=0x27BF
+            | 0x2934..=0x2935
+            | 0x2B05..=0x2B07
+            | 0x2B1B..=0x2B1C
+            | 0x2B50
+            | 0x2B55
+            | 0x3030
+            | 0x303D
+            | 0x3297
+            | 0x3299
+            | 0x1F000..=0x1FAFF
+    )
+}
+
+fn is_emoji_modifier_or_joiner(c: char) -> bool {
+    let cp = c as u32;
+    matches!(
+        cp,
+        0x200D
+            | 0x20E3
+            | 0xFE0E..=0xFE0F
+            | 0x1F1E6..=0x1F1FF
+            | 0x1F3FB..=0x1F3FF
+            | 0xE0020..=0xE007F
+    )
+}
+
+fn is_disallowed_format_char(c: char) -> bool {
+    let cp = c as u32;
+    matches!(
+        cp,
+        0x200E..=0x200F | 0x202A..=0x202E | 0x2066..=0x2069 | 0xFEFF
+    )
+}
+
 /// Normalizes and validates a floating HUD reaction token.
 /// Accepts the legacy 5 ASCII keywords (`moon`, `spark`, `laugh`, `wow`, `heart`)
-/// as well as any non-ASCII Unicode emoji sequence up to 16 scalar values without
-/// whitespace or control characters.
+/// as well as genuine Unicode emoji sequences (up to 16 scalar values, rejecting
+/// whitespace, control/bidi format characters, and plain CJK/alphanumeric text).
 pub fn normalize_reaction_emoji(raw: &str) -> Result<String, &'static str> {
     let trimmed = raw.trim();
     let count = trimmed.chars().count();
@@ -97,7 +152,7 @@ pub fn normalize_reaction_emoji(raw: &str) -> Result<String, &'static str> {
     }
     if trimmed
         .chars()
-        .any(|c| c.is_control() || c.is_whitespace())
+        .any(|c| c.is_control() || c.is_whitespace() || is_disallowed_format_char(c))
     {
         return Err("Reaction emoji must not contain whitespace or control characters");
     }
@@ -106,6 +161,21 @@ pub fn normalize_reaction_emoji(raw: &str) -> Result<String, &'static str> {
     }
     if trimmed.is_ascii() {
         return Err("Reaction emoji must be a supported keyword or Unicode emoji");
+    }
+    let mut has_emoji_base = false;
+    for c in trimmed.chars() {
+        if is_emoji_base_char(c) {
+            has_emoji_base = true;
+        } else if is_emoji_modifier_or_joiner(c)
+            || matches!(c, '0'..='9' | '#' | '*')
+        {
+            continue;
+        } else {
+            return Err("Reaction emoji must contain valid Unicode emoji characters");
+        }
+    }
+    if !has_emoji_base {
+        return Err("Reaction emoji must contain at least one emoji glyph");
     }
     Ok(trimmed.to_string())
 }
@@ -353,6 +423,12 @@ mod tests {
         assert!(normalize_reaction_emoji("\u{1F525} \u{1F525}").is_err());
         assert!(normalize_reaction_emoji("\u{1F525}\n").is_ok());
         assert!(normalize_reaction_emoji(&"\u{1F525}".repeat(17)).is_err());
+        assert!(normalize_reaction_emoji("\u{4E2D}\u{6587}").is_err());
+        assert!(normalize_reaction_emoji("\u{202E}\u{1F525}").is_err());
+        assert_eq!(
+            normalize_reaction_emoji("\u{1F1E8}\u{1F1F3}"),
+            Ok("\u{1F1E8}\u{1F1F3}".to_string())
+        );
     }
 
     #[test]

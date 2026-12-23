@@ -419,6 +419,7 @@ mod tests {
                 },
             ],
             current_index: Some(99),
+            ..PlaylistState::default()
         };
 
         let saved = store.set_playlist(pl.clone()).expect("save playlist");

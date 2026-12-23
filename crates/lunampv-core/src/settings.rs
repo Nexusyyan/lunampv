@@ -88,6 +88,10 @@ pub struct AppSettings {
     pub auto_hide_ms: u64,
     #[serde(default = "default_true", alias = "watchLaterEnabled")]
     pub watch_later_enabled: bool,
+    #[serde(default = "default_true", alias = "autoPlayNext")]
+    pub auto_play_next: bool,
+    #[serde(default = "default_true", alias = "autoScanFolder")]
+    pub auto_scan_folder: bool,
     #[serde(default = "default_hwdec")]
     pub hwdec: String,
     #[serde(default = "default_gpu_api", alias = "gpuApi")]
@@ -132,6 +136,8 @@ impl Default for AppSettings {
             glass_mode: default_glass_mode(),
             auto_hide_ms: DEFAULT_AUTO_HIDE_MS,
             watch_later_enabled: true,
+            auto_play_next: true,
+            auto_scan_folder: true,
             hwdec: default_hwdec(),
             gpu_api: default_gpu_api(),
             screenshot_dir: None,
@@ -175,6 +181,10 @@ pub struct SettingsPatch {
     pub auto_hide_ms: Option<u64>,
     #[serde(alias = "watchLaterEnabled")]
     pub watch_later_enabled: Option<bool>,
+    #[serde(alias = "autoPlayNext")]
+    pub auto_play_next: Option<bool>,
+    #[serde(alias = "autoScanFolder")]
+    pub auto_scan_folder: Option<bool>,
     pub hwdec: Option<String>,
     #[serde(alias = "gpuApi")]
     pub gpu_api: Option<String>,
@@ -230,6 +240,12 @@ impl AppSettings {
         }
         if let Some(v) = patch.watch_later_enabled {
             self.watch_later_enabled = v;
+        }
+        if let Some(v) = patch.auto_play_next {
+            self.auto_play_next = v;
+        }
+        if let Some(v) = patch.auto_scan_folder {
+            self.auto_scan_folder = v;
         }
         if let Some(v) = patch.hwdec {
             self.hwdec = v;
@@ -363,8 +379,9 @@ impl AppSettings {
             .filter_map(|(k, v)| {
                 let ck = k.trim();
                 let cv = v.trim();
+                // Allow empty string "" as an explicit "unbound" sentinel when a default
+                // preset binding is reassigned to another action.
                 if ck.is_empty()
-                    || cv.is_empty()
                     || ck.len() > 64
                     || cv.len() > 64
                     || ck.chars().any(char::is_control)
@@ -375,7 +392,7 @@ impl AppSettings {
                     Some((ck.to_string(), cv.to_string()))
                 }
             })
-            .take(64)
+            .take(128)
             .collect();
 
         self.window_width = self

@@ -451,7 +451,7 @@ pub async fn app_pick_media_file(app: AppHandle) -> Result<Option<String>, Strin
             "Media Files",
             &[
                 "mp4", "mkv", "webm", "mov", "avi", "flv", "m4v", "ts", "m2ts", "wmv", "mpg",
-                "mpeg", "ogv", "3gp", "mp3", "flac", "m4a", "wav", "opus",
+                "mpeg", "ogv", "3gp", "rmvb", "mp3", "flac", "m4a", "wav", "opus",
             ],
         )
         .pick_file(move |picked| {
@@ -459,6 +459,40 @@ pub async fn app_pick_media_file(app: AppHandle) -> Result<Option<String>, Strin
         });
     rx.await
         .map_err(|_| "media file dialog channel closed".to_string())
+}
+
+#[tauri::command]
+pub async fn app_pick_media_files(app: AppHandle) -> Result<Vec<String>, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .add_filter(
+            "Media Files",
+            &[
+                "mp4", "mkv", "webm", "mov", "avi", "flv", "m4v", "ts", "m2ts", "wmv", "mpg",
+                "mpeg", "ogv", "3gp", "rmvb", "mp3", "flac", "m4a", "wav", "opus",
+            ],
+        )
+        .pick_files(move |picked| {
+            let list = picked
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(file_path_to_string)
+                .collect();
+            let _ = tx.send(list);
+        });
+    rx.await
+        .map_err(|_| "media files dialog channel closed".to_string())
+}
+
+#[tauri::command]
+pub async fn app_pick_media_folder(app: AppHandle) -> Result<Option<String>, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog().file().pick_folder(move |picked| {
+        let _ = tx.send(picked.and_then(file_path_to_string));
+    });
+    rx.await
+        .map_err(|_| "media folder dialog channel closed".to_string())
 }
 
 #[tauri::command]
@@ -588,6 +622,31 @@ pub fn playlist_set(state: PlaylistState, app: AppHandle) -> Result<PlaylistStat
         .store
         .set_playlist(state)
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn playlist_scan_siblings(path: String) -> Result<Vec<String>, String> {
+    tokio::task::spawn_blocking(move || {
+        lunampv_core::playlist::scan_media_siblings(std::path::Path::new(&path))
+            .into_iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect()
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn playlist_expand_paths(paths: Vec<String>) -> Result<Vec<String>, String> {
+    tokio::task::spawn_blocking(move || {
+        let input_paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+        lunampv_core::playlist::expand_media_paths(&input_paths)
+            .into_iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect()
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 // --- Plugin SDK v1 Host Commands ---

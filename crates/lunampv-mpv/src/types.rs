@@ -177,6 +177,8 @@ pub struct MpvTelemetry {
     pub eof_reached: bool,
     pub idle_active: bool,
     pub path: String,
+    #[serde(default)]
+    pub captured_at_ms: i64,
     pub last_error: Option<String>,
 }
 
@@ -214,6 +216,7 @@ impl Default for MpvTelemetry {
             eof_reached: false,
             idle_active: true,
             path: String::new(),
+            captured_at_ms: 0,
             last_error: None,
         }
     }
