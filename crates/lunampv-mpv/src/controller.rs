@@ -35,6 +35,7 @@ enum WorkerMsg {
         headers: HashMap<String, String>,
         audio_url: Option<String>,
         title: Option<String>,
+        start_time: Option<f64>,
         reply: Sender<Result<()>>,
     },
     Command {
@@ -439,6 +440,7 @@ impl MpvInstance {
         headers: &HashMap<String, String>,
         audio_url: Option<&str>,
         title: Option<&str>,
+        start_time: Option<f64>,
     ) -> Result<()> {
         let trimmed_url = url.trim();
         if trimmed_url.is_empty() {
@@ -447,7 +449,14 @@ impl MpvInstance {
             ));
         }
 
-        let _ = self.set_property_string("start", "none");
+        match start_time {
+            Some(secs) if secs.is_finite() && secs > 0.0 => {
+                let _ = self.set_property_string("start", &format!("{secs:.3}"));
+            }
+            _ => {
+                let _ = self.set_property_string("start", "none");
+            }
+        }
 
         // Apply dedicated User-Agent and Referer properties (resetting stale values when absent)
         // and pass only additional custom headers via http-header-fields to avoid duplicate headers.
@@ -837,6 +846,7 @@ impl MpvController {
         headers: &HashMap<String, String>,
         audio_url: Option<&str>,
         title: Option<&str>,
+        start_time: Option<f64>,
     ) -> Result<()> {
         let ch = self.channel()?;
         let (reply, rx) = mpsc::channel();
@@ -845,6 +855,7 @@ impl MpvController {
             headers: headers.clone(),
             audio_url: audio_url.map(ToString::to_string),
             title: title.map(ToString::to_string),
+            start_time,
             reply,
         })?;
         rx.recv().map_err(|_| MpvError::WorkerClosed)?
@@ -1042,9 +1053,16 @@ fn worker_loop(
                     headers,
                     audio_url,
                     title,
+                    start_time,
                     reply,
                 } => {
-                    let res = inst.open_url(&url, &headers, audio_url.as_deref(), title.as_deref());
+                    let res = inst.open_url(
+                        &url,
+                        &headers,
+                        audio_url.as_deref(),
+                        title.as_deref(),
+                        start_time,
+                    );
                     inst.last_error = res.as_ref().err().map(ToString::to_string);
                     mutated = true;
                     let _ = reply.send(res);

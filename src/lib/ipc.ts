@@ -731,7 +731,8 @@ export const ipc = {
     url: string,
     headers?: Record<string, string>,
     audioUrl?: string | null,
-    title?: string | null
+    title?: string | null,
+    startTime?: number | null
   ): Promise<void> {
     if (isTauriRuntime()) {
       await invoke("mpv_open_url", {
@@ -739,6 +740,7 @@ export const ipc = {
         headers: headers ?? {},
         audioUrl: audioUrl ?? null,
         title: title ?? null,
+        startTime: startTime ?? null,
       });
       return;
     }
@@ -750,7 +752,7 @@ export const ipc = {
       osd_width: 1440,
       osd_height: 900,
       estimated_vf_fps: 59.94,
-      time_pos: 0,
+      time_pos: startTime ?? 0,
       duration: 600,
       pause: false,
       filename: resolvedTitle,

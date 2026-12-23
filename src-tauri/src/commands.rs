@@ -196,12 +196,13 @@ pub async fn mpv_open_url(
     headers: Option<HashMap<String, String>>,
     audio_url: Option<String>,
     title: Option<String>,
+    start_time: Option<f64>,
     app: AppHandle,
 ) -> Result<(), String> {
     let mpv = Arc::clone(&app.state::<AppState>().mpv);
     let hdrs = headers.unwrap_or_default();
     tauri::async_runtime::spawn_blocking(move || {
-        mpv.open_url(&url, &hdrs, audio_url.as_deref(), title.as_deref())
+        mpv.open_url(&url, &hdrs, audio_url.as_deref(), title.as_deref(), start_time)
             .map_err(|e| e.to_string())
     })
     .await

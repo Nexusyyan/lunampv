@@ -8,7 +8,7 @@ pub mod store;
 
 pub use history::{
     HistoryEntry, HistoryFile, MAX_HISTORY_ITEMS, WATCH_LATER_COMPLETE_RATIO,
-    compute_saved_position,
+    compute_saved_position, is_ephemeral_stream_url, normalize_history_path,
 };
 pub use keymaps::{KeyBinding, KeymapPreset, iina_bindings, potplayer_bindings};
 pub use playlist::{PlaylistItem, PlaylistState};
@@ -306,6 +306,96 @@ mod tests {
 
         store.clear_history().expect("clear");
         assert!(store.history().expect("empty").is_empty());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn history_filters_ephemeral_signed_streams_and_deduplicates_canonical_bilibili_urls() {
+        assert!(is_ephemeral_stream_url(
+            "https://upos-sz-mirrorcoso1.bilivideo.com/upgcxcode/75/76/44677597675/44677597675-1-30120.m4s?deadline=1798001097&upsig=abc"
+        ));
+        assert!(is_ephemeral_stream_url(
+            "https://b-baaa.edge.mountaintoys.cn:4483/video.m4s?os=mcdn"
+        ));
+        assert!(is_ephemeral_stream_url(
+            "http://192.168.1.50:49152/stream?token=deadbeef"
+        ));
+        assert!(!is_ephemeral_stream_url(
+            "https://www.bilibili.com/video/BV1oSUyz4EJN"
+        ));
+        assert!(!is_ephemeral_stream_url("/Users/demo/movie.mkv"));
+
+        assert_eq!(
+            normalize_history_path(
+                "https://www.bilibili.com/video/BV1oSUyz4EJN/?p=1&spm_id_from=333.1007"
+            ),
+            "https://www.bilibili.com/video/BV1oSUyz4EJN"
+        );
+        assert_eq!(
+            normalize_history_path(
+                "https://www.bilibili.com/video/BV1oSUyz4EJN/?p=3&vd_source=abc"
+            ),
+            "https://www.bilibili.com/video/BV1oSUyz4EJN?p=3"
+        );
+
+        let dir = temp_store_dir("history-online");
+        let store = CoreStore::open(&dir).expect("open store");
+
+        // Ephemeral signed CDN URL must be ignored cleanly.
+        let after_ephemeral = store
+            .save_progress(
+                "https://cn-gddg-ct-01-12.bilivideo.com/v-1-30120.m4s?deadline=123&upsig=xyz",
+                "GPU Report",
+                12.0,
+                128.0,
+            )
+            .expect("save ephemeral");
+        assert!(after_ephemeral.is_empty());
+
+        // Canonical Bilibili URLs with different tracking params deduplicate into one entry.
+        store
+            .save_progress(
+                "https://www.bilibili.com/video/BV1oSUyz4EJN?spm_id_from=1",
+                "GPU Report",
+                7.0,
+                128.0,
+            )
+            .expect("save first");
+        let items = store
+            .save_progress(
+                "https://www.bilibili.com/video/BV1oSUyz4EJN/?p=1&vd_source=2",
+                "GPU Report",
+                28.0,
+                128.0,
+            )
+            .expect("save second");
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].path, "https://www.bilibili.com/video/BV1oSUyz4EJN");
+        assert!((items[0].last_position - 28.0).abs() < f64::EPSILON);
+
+        // Legacy persisted history containing signed `.m4s` duplicates is pruned automatically on sanitize.
+        let mut legacy = HistoryFile {
+            items: vec![
+                HistoryEntry {
+                    path: "https://upos-sz-mirror.bilivideo.com/a-1-30080.m4s?upsig=1".to_string(),
+                    title: "Dup 1".to_string(),
+                    last_position: 7.0,
+                    duration: 128.0,
+                    updated_at: "2026-12-23T01:00:00Z".to_string(),
+                },
+                HistoryEntry {
+                    path: "/media/sample.mp4".to_string(),
+                    title: "sample.mp4".to_string(),
+                    last_position: 10.0,
+                    duration: 25.0,
+                    updated_at: "2026-12-23T00:00:00Z".to_string(),
+                },
+            ],
+        };
+        legacy.sanitize();
+        assert_eq!(legacy.items.len(), 1);
+        assert_eq!(legacy.items[0].path, "/media/sample.mp4");
 
         let _ = fs::remove_dir_all(&dir);
     }
