@@ -1,10 +1,13 @@
 {
+  "plugin.name": "在线流与弹幕",
+  "plugin.description": "在线视频流与弹幕",
   "title": "在线流与弹幕",
   "empty.desc": "通过 yt-dlp 解析 B 站、YouTube、HLS/DASH 在线流，并渲染 60fps Canvas 弹幕。",
   "empty.action": "打开在线流",
   "toolbar.tooltip": "切换弹幕显示",
   "toolbar.on": "弹幕已开",
   "toolbar.off": "弹幕已关",
+  "tray.status": "{plugin}：已加载 {count} 条弹幕",
   "section.stream": "在线视频解析",
   "section.danmaku": "弹幕渲染设置",
   "section.account": "哔哩哔哩账号",
@@ -45,6 +48,5 @@
   "toast.danmakuFetched": "已加载 {count} 条弹幕",
   "toast.danmakuError": "加载弹幕失败：{msg}",
   "toast.resolveError": "视频解析失败：{msg}",
-  "toast.loggedOut": "已从系统钥匙串清除 B 站登录凭证",
-  "settings.desc": "B 站登录凭证仅加密保存在操作系统钥匙串 / 凭据管理器中，绝不写入明文配置文件。"
+  "toast.loggedOut": "已从系统钥匙串清除 B 站登录凭证"
 }

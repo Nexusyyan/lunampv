@@ -40,13 +40,15 @@ import {
 
 const PLUGIN_DIR = path.dirname(fileURLToPath(import.meta.url));
 
-test("online-danmaku manifest and bilingual locales are valid with 100% key parity", () => {
-  const manifest = JSON.parse(
-    fs.readFileSync(path.join(PLUGIN_DIR, "plugin.json"), "utf8"),
-  );
+test("online-danmaku manifest and bilingual locales are valid with 100% key parity and plugin metadata", () => {
+  const manifestRaw = fs.readFileSync(path.join(PLUGIN_DIR, "plugin.json"), "utf8");
+  assert.ok(/^[\x09\x0A\x0D\x20-\x7E]+$/.test(manifestRaw), "plugin.json must be pure 7-bit ASCII");
+  const manifest = JSON.parse(manifestRaw);
   assert.equal(manifest.id, "online-danmaku");
+  assert.equal(manifest.name, "Online & Danmaku");
   assert.equal(manifest.apiVersion, "1.0");
   assert.equal(manifest.entry, "index.js");
+  assert.equal(manifest.description, "Online streams with live danmaku");
   assert.deepEqual(manifest.slots, [
     "hud-overlay",
     "inspector-tab",
@@ -70,6 +72,14 @@ test("online-danmaku manifest and bilingual locales are valid with 100% key pari
     fs.readFileSync(path.join(PLUGIN_DIR, manifest.locales["zh-CN"]), "utf8"),
   );
   assert.deepEqual(Object.keys(en).sort(), Object.keys(zh).sort());
+  assert.equal(en["plugin.name"], "Online & Danmaku");
+  assert.equal(en["plugin.description"], "Online streams with live danmaku");
+  assert.ok(zh["plugin.name"].length > 0 && zh["plugin.name"] !== en["plugin.name"]);
+  assert.ok(
+    zh["plugin.description"].length > 0 &&
+      zh["plugin.description"] !== en["plugin.description"],
+  );
+  assert.equal(en["settings.desc"], undefined, "settings.desc must be removed");
   for (const [k, v] of Object.entries(en)) {
     assert.ok(/^[\x20-\x7E]+$/.test(v), `en.${k} must be pure 7-bit ASCII`);
   }
@@ -409,8 +419,10 @@ test("bilibili-auth extracts cookies and persists exclusively to OS Keychain", a
   assert.equal(confirmed.cookies.SESSDATA, "tok1");
 });
 
-test("online-danmaku activate(ctx) registers all 5 slots and toolbar toggles enabled state", async () => {
+test("online-danmaku activate(ctx) registers all 5 slots and updates toolbar active state on toggle", async () => {
   const slots = [];
+  const slotUpdates = [];
+  const trayStatuses = [];
   let savedStorage = null;
 
   const ctx = {
@@ -443,7 +455,8 @@ test("online-danmaku activate(ctx) registers all 5 slots and toolbar toggles ena
     ui: {
       showToast: () => {},
       openDrawerTab: () => {},
-      updateSlot: () => {},
+      setTrayStatus: (s) => trayStatuses.push(s),
+      updateSlot: (id, patch) => slotUpdates.push({ id, patch }),
       registerSlot: (slotType, descriptor) => {
         slots.push({ slotType, descriptor });
       },
@@ -463,9 +476,22 @@ test("online-danmaku activate(ctx) registers all 5 slots and toolbar toggles ena
   );
 
   const toolbar = slots.find((s) => s.slotType === "toolbar-action");
+  assert.equal(toolbar.descriptor.active, true);
+
+  // Toggle OFF -> active becomes false and badge stays undefined.
   toolbar.descriptor.onClick();
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(savedStorage.enabled, false);
+  assert.equal(slotUpdates.at(-1).id, "online-danmaku-toolbar");
+  assert.equal(slotUpdates.at(-1).patch.active, false);
+  assert.equal(slotUpdates.at(-1).patch.badge, undefined);
+
+  // Toggle ON -> active becomes true again.
+  toolbar.descriptor.onClick();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(savedStorage.enabled, true);
+  assert.equal(slotUpdates.at(-1).patch.active, true);
 
   cleanup();
+  assert.equal(trayStatuses.at(-1), null);
 });

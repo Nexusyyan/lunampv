@@ -1,4 +1,6 @@
 {
+  "plugin.name": "一起看",
+  "plugin.description": "同步观影房间与聊天",
   "title": "一起看",
   "empty.desc": "通过中继服务器同步进度，并零拷贝分享本地视频流。",
   "empty.action": "进入房间",
@@ -30,6 +32,8 @@
   "status.host": "房主",
   "status.guest": "成员",
   "status.rtt": "延迟 {rtt}ms | 偏差 {drift}s",
+  "tray.status": "{plugin}：{room}（{role}，{count} 人）",
+  "member.you": "{name}（我）",
   "share.noFile": "请先打开一个本地视频文件后再分享。",
   "share.active": "正在分发 {name}",
   "share.interfaceLabel": "选择广播网卡地址",
@@ -50,6 +54,5 @@
   "toast.invalidUrl": "请输入有效的 ws:// 或 wss:// 中继地址",
   "toast.invalidRoom": "房间号需为 3-32 位字母或数字",
   "toast.hostTransferred": "房主权限已转移",
-  "toast.defaultsSaved": "一起看默认配置已保存",
-  "settings.desc": "配置你的自建或本地 lunampv-relay 地址，插件不内置任何中心服务器。"
+  "toast.defaultsSaved": "一起看默认配置已保存"
 }

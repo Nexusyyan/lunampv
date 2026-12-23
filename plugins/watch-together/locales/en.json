@@ -1,4 +1,6 @@
 {
+  "plugin.name": "Watch Together",
+  "plugin.description": "Synced watch rooms with chat",
   "title": "Watch Together",
   "empty.desc": "Sync playback over a relay server and share local video via HTTP Range.",
   "empty.action": "Open room",
@@ -30,6 +32,8 @@
   "status.host": "Host",
   "status.guest": "Guest",
   "status.rtt": "RTT {rtt}ms | Drift {drift}s",
+  "tray.status": "{plugin}: {room} ({role}, {count})",
+  "member.you": "{name} (you)",
   "share.noFile": "Open a local video file first to share it.",
   "share.active": "Serving {name}",
   "share.interfaceLabel": "Preferred address",
@@ -50,6 +54,5 @@
   "toast.invalidUrl": "Enter a valid ws:// or wss:// relay URL",
   "toast.invalidRoom": "Room code must be 3-32 letters or digits",
   "toast.hostTransferred": "Host transferred",
-  "toast.defaultsSaved": "Watch Together defaults saved",
-  "settings.desc": "Configure your self-hosted or local lunampv-relay endpoint. No central server is hardcoded."
+  "toast.defaultsSaved": "Watch Together defaults saved"
 }

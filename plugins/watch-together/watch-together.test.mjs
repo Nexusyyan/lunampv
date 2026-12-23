@@ -26,13 +26,14 @@ import {
 
 const PLUGIN_DIR = path.dirname(fileURLToPath(import.meta.url));
 
-test("watch-together manifest and bilingual locales are valid with 100% key parity", () => {
-  const manifest = JSON.parse(
-    fs.readFileSync(path.join(PLUGIN_DIR, "plugin.json"), "utf8"),
-  );
+test("watch-together manifest and bilingual locales are valid with 100% key parity and plugin metadata", () => {
+  const manifestRaw = fs.readFileSync(path.join(PLUGIN_DIR, "plugin.json"), "utf8");
+  assert.ok(/^[\x09\x0A\x0D\x20-\x7E]+$/.test(manifestRaw), "plugin.json must be pure 7-bit ASCII");
+  const manifest = JSON.parse(manifestRaw);
   assert.equal(manifest.id, "watch-together");
   assert.equal(manifest.apiVersion, "1.0");
   assert.equal(manifest.entry, "index.js");
+  assert.equal(manifest.description, "Synced watch rooms with chat");
   assert.deepEqual(manifest.slots, [
     "inspector-tab",
     "empty-state-action",
@@ -54,6 +55,14 @@ test("watch-together manifest and bilingual locales are valid with 100% key pari
     fs.readFileSync(path.join(PLUGIN_DIR, manifest.locales["zh-CN"]), "utf8"),
   );
   assert.deepEqual(Object.keys(en).sort(), Object.keys(zh).sort());
+  assert.equal(en["plugin.name"], "Watch Together");
+  assert.equal(en["plugin.description"], "Synced watch rooms with chat");
+  assert.ok(zh["plugin.name"].length > 0 && zh["plugin.name"] !== en["plugin.name"]);
+  assert.ok(
+    zh["plugin.description"].length > 0 &&
+      zh["plugin.description"] !== en["plugin.description"],
+  );
+  assert.equal(en["settings.desc"], undefined, "settings.desc must be removed");
   for (const [k, v] of Object.entries(en)) {
     assert.ok(/^[\x20-\x7E]+$/.test(v), `en.${k} must be pure 7-bit ASCII`);
   }
@@ -260,14 +269,34 @@ test("wire message encoders and decoder match lunampv-relay JSON protocol", () =
   assert.equal(decodeServerMessage('{"type":"pong","client_ts_ms":1}').type, "pong");
 });
 
-test("watch-together activate(ctx) registers all 4 slots and handles teardown cleanly", () => {
+test("watch-together activate(ctx) registers all 4 slots, localizes tray status, and handles teardown cleanly", async () => {
   const slots = [];
-  let trayStatus = "unset";
+  const trayStatuses = [];
+  let wsMsgCb = null;
+  let localeCb = null;
+  const en = JSON.parse(
+    fs.readFileSync(path.join(PLUGIN_DIR, "locales/en.json"), "utf8"),
+  );
+  const zh = JSON.parse(
+    fs.readFileSync(path.join(PLUGIN_DIR, "locales/zh-CN.json"), "utf8"),
+  );
+  let dict = en;
+
   const ctx = {
     pluginId: "watch-together",
     locale: "en",
     theme: "dark",
-    t: (k) => k,
+    t: (k, vars) => {
+      const raw = dict[k] ?? k;
+      if (!vars) return raw;
+      return raw.replace(/\{(\w+)\}/g, (_, key) => String(vars[key] ?? `{${key}}`));
+    },
+    onLocaleChange: (cb) => {
+      localeCb = cb;
+      return () => {
+        localeCb = null;
+      };
+    },
     mpv: {
       getCachedTelemetry: () => ({ time_pos: 0, pause: true, speed: 1.0 }),
       subscribeTelemetry: () => () => {},
@@ -281,14 +310,19 @@ test("watch-together activate(ctx) registers all 4 slots and handles teardown cl
       connect: async () => "conn-1",
       send: async () => {},
       close: async () => {},
-      onMessage: () => () => {},
+      onMessage: (_id, cb) => {
+        wsMsgCb = cb;
+        return () => {
+          wsMsgCb = null;
+        };
+      },
       onClose: () => () => {},
     },
     ui: {
       showToast: () => {},
       openDrawerTab: () => {},
       setTrayStatus: (s) => {
-        trayStatus = s;
+        trayStatuses.push(s);
       },
       registerSlot: (slotType, descriptor) => {
         slots.push({ slotType, descriptor });
@@ -301,6 +335,13 @@ test("watch-together activate(ctx) registers all 4 slots and handles teardown cl
     slots.map((s) => s.slotType),
     ["inspector-tab", "empty-state-action", "hud-overlay", "settings-tab"],
   );
+  assert.equal(typeof localeCb, "function");
+  assert.equal(wsMsgCb, null);
+  assert.match(en["tray.status"], /\{plugin\}/);
+  assert.match(zh["tray.status"], /\{plugin\}/);
+  dict = zh;
+  localeCb("zh-CN");
+  assert.equal(trayStatuses.at(-1), null);
   cleanup();
-  assert.equal(trayStatus, null);
+  assert.equal(trayStatuses.at(-1), null);
 });

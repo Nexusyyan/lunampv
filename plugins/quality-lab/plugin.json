@@ -2,7 +2,7 @@
   "id": "quality-lab",
   "name": "Quality Lab",
   "version": "0.1.0",
-  "description": "Compute shader presets, custom GLSL chains, VapourSynth frame interpolation, and live GPU telemetry benchmark.",
+  "description": "Shader presets, interpolation, GPU stats",
   "author": "LunaMPV",
   "apiVersion": "1.0",
   "entry": "index.js",

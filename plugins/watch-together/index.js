@@ -466,9 +466,15 @@ export function activate(ctx) {
     if (!ctx.ui || typeof ctx.ui.setTrayStatus !== "function") return;
     if (state.status === "connected") {
       const role = state.isHost ? tr("status.host") : tr("status.guest");
-      ctx.ui.setTrayStatus(
-        `${tr("status.connected", { room: state.roomCode })} (${role}, ${state.members.length})`,
-      );
+      ctx.ui.setTrayStatus({
+        text: tr("tray.status", {
+          plugin: tr("plugin.name"),
+          room: tr("status.connected", { room: state.roomCode }),
+          role,
+          count: state.members.length,
+        }),
+        active: true,
+      });
     } else {
       ctx.ui.setTrayStatus(null);
     }
@@ -1218,7 +1224,7 @@ export function activate(ctx) {
           el("span", {
             textContent:
               m.client_id === state.clientId
-                ? `${m.nickname} (you)`
+                ? tr("member.you", { name: m.nickname })
                 : m.nickname,
           }),
         ]);
@@ -1357,7 +1363,6 @@ export function activate(ctx) {
       [
         el("div", { className: "wt-section" }, [
           el("h4", { className: "wt-title", textContent: tr("section.defaults") }),
-          el("div", { className: "wt-muted", textContent: tr("settings.desc") }),
           el("label", { className: "wt-field" }, [
             el("span", { className: "wt-label", textContent: tr("field.relayUrl") }),
             relayInput,

@@ -1,10 +1,13 @@
 {
+  "plugin.name": "Online & Danmaku",
+  "plugin.description": "Online streams with live danmaku",
   "title": "Online & Danmaku",
   "empty.desc": "Open Bilibili, YouTube, HLS, or DASH streams with 60fps Canvas danmaku.",
   "empty.action": "Open URL",
   "toolbar.tooltip": "Toggle danmaku overlay",
   "toolbar.on": "Danmaku ON",
   "toolbar.off": "Danmaku OFF",
+  "tray.status": "{plugin}: {count} comments",
   "section.stream": "Online Stream",
   "section.danmaku": "Danmaku Overlay",
   "section.account": "Bilibili Account",
@@ -45,6 +48,5 @@
   "toast.danmakuFetched": "Loaded {count} danmaku comments",
   "toast.danmakuError": "Unable to load danmaku: {msg}",
   "toast.resolveError": "Stream resolve failed: {msg}",
-  "toast.loggedOut": "Bilibili session removed from OS Keychain",
-  "settings.desc": "Bilibili session cookies are stored exclusively in OS Keychain / Credential Manager and never written to plain-text settings."
+  "toast.loggedOut": "Bilibili session removed from OS Keychain"
 }

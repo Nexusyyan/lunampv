@@ -264,6 +264,135 @@ export function resolvePresetShaders(presetId, discoveredFiles) {
   };
 }
 
+export function evaluateAndSortPresets(discoveredFiles) {
+  const evaluated = SHADER_PRESETS.map((preset) =>
+    resolvePresetShaders(preset.id, discoveredFiles),
+  );
+  const readyItems = [];
+  const missingItems = [];
+  for (const item of evaluated) {
+    if (item.ready) {
+      readyItems.push(item);
+    } else {
+      missingItems.push(item);
+    }
+  }
+  return [...readyItems, ...missingItems];
+}
+
+export function inferPresetIdFromShaders(activeShaderPaths) {
+  if (!Array.isArray(activeShaderPaths) || activeShaderPaths.length === 0) {
+    return "baseline";
+  }
+  const activeNames = activeShaderPaths
+    .map((p) => basenameOf(String(p || "")).toLowerCase())
+    .filter(Boolean);
+  if (activeNames.length === 0) return "baseline";
+
+  for (const preset of SHADER_PRESETS) {
+    if (preset.id === "baseline" || preset.slots.length !== activeNames.length) {
+      continue;
+    }
+    let allMatch = true;
+    for (let i = 0; i < preset.slots.length; i++) {
+      const slot = preset.slots[i];
+      const name = activeNames[i];
+      const stem = slot.label.replace(/\.[^.]+$/, "").toLowerCase();
+      const matched =
+        slot.candidates.some((c) => c.toLowerCase() === name) ||
+        name.includes(stem);
+      if (!matched) {
+        allMatch = false;
+        break;
+      }
+    }
+    if (allMatch) return preset.id;
+  }
+
+  return "custom";
+}
+
+export function resolveAbToggleTarget(options) {
+  const opts = options && typeof options === "object" ? options : {};
+  const activePresetId = opts.activePresetId || "baseline";
+  const lastNonBaselinePresetId = opts.lastNonBaselinePresetId || "";
+  const customChain = Array.isArray(opts.customChain) ? opts.customChain : [];
+  const discoveredShaders = Array.isArray(opts.discoveredShaders)
+    ? opts.discoveredShaders
+    : [];
+  const telemetryShaders = Array.isArray(opts.telemetryShaders)
+    ? opts.telemetryShaders
+    : [];
+
+  const currentlyEnhanced =
+    activePresetId !== "baseline" || telemetryShaders.length > 0;
+  if (currentlyEnhanced) {
+    return {
+      canToggle: true,
+      currentlyEnhanced: true,
+      targetKind: "baseline",
+      targetPresetId: "baseline",
+    };
+  }
+
+  if (lastNonBaselinePresetId === "custom" && customChain.length > 0) {
+    return {
+      canToggle: true,
+      currentlyEnhanced: false,
+      targetKind: "custom",
+      targetPresetId: "custom",
+    };
+  }
+
+  if (
+    lastNonBaselinePresetId &&
+    lastNonBaselinePresetId !== "baseline" &&
+    lastNonBaselinePresetId !== "custom"
+  ) {
+    const preferred = resolvePresetShaders(
+      lastNonBaselinePresetId,
+      discoveredShaders,
+    );
+    if (preferred.ready) {
+      return {
+        canToggle: true,
+        currentlyEnhanced: false,
+        targetKind: "preset",
+        targetPresetId: preferred.preset.id,
+      };
+    }
+  }
+
+  for (const preset of SHADER_PRESETS) {
+    if (preset.id === "baseline") continue;
+    const candidate = resolvePresetShaders(preset.id, discoveredShaders);
+    if (candidate.ready) {
+      return {
+        canToggle: true,
+        currentlyEnhanced: false,
+        targetKind: "preset",
+        targetPresetId: candidate.preset.id,
+      };
+    }
+  }
+
+  if (customChain.length > 0) {
+    return {
+      canToggle: true,
+      currentlyEnhanced: false,
+      targetKind: "custom",
+      targetPresetId: "custom",
+    };
+  }
+
+  return {
+    canToggle: false,
+    currentlyEnhanced: false,
+    targetKind: null,
+    targetPresetId: null,
+  };
+}
+
 export function buildCustomShaderChain(paths) {
   if (!Array.isArray(paths)) return [];
   const seen = new Set();
@@ -370,6 +499,125 @@ export function findVpyScriptForMode(mode, discoveredScripts) {
   const stem = target.replace(/\.vpy$/, "");
   const fuzzy = files.find((f) => f.name.toLowerCase().includes(stem));
   return fuzzy ? fuzzy.path : null;
+}
+
+function splitEscaped(str, delimiter) {
+  const parts = [];
+  let current = "";
+  let escaped = false;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i];
+    if (escaped) {
+      current += ch;
+      escaped = false;
+      continue;
+    }
+    if (ch === "\\") {
+      current += ch;
+      escaped = true;
+      continue;
+    }
+    if (ch === delimiter) {
+      parts.push(current);
+      current = "";
+      continue;
+    }
+    current += ch;
+  }
+  parts.push(current);
+  return parts;
+}
+
+export function extractVapourSynthScript(vfString) {
+  const entries = splitVfEntries(vfString);
+  const vsEntry = entries.find((item) => /^vapoursynth(?==|$)/i.test(item));
+  if (!vsEntry) {
+    return { active: false, path: "", name: "" };
+  }
+  const eqIdx = vsEntry.indexOf("=");
+  if (eqIdx < 0) {
+    return { active: true, path: "", name: "vapoursynth" };
+  }
+  const body = vsEntry.slice(eqIdx + 1);
+  const params = splitEscaped(body, ":");
+  let rawPath = "";
+  for (const param of params) {
+    const trimmed = param.trim();
+    if (/^file=/i.test(trimmed)) {
+      rawPath = trimmed.slice(5);
+      break;
+    }
+  }
+  if (!rawPath && params.length > 0 && !params[0].includes("=")) {
+    rawPath = params[0].trim();
+  }
+  const unescaped = rawPath
+    .replace(/\\([:,='"])/g, "$1")
+    .replace(/^['"]|['"]$/g, "")
+    .trim();
+  return {
+    active: true,
+    path: unescaped,
+    name: basenameOf(unescaped) || "vapoursynth",
+  };
+}
+
+export function resolveVpyScriptInfo(modeId, activePath, discoveredScripts, rootDir = "") {
+  const list = Array.isArray(discoveredScripts) ? discoveredScripts : [];
+  const norm = (p) => (typeof p === "string" ? p.replace(/\\/g, "/") : "");
+  const cleanRoot = norm(rootDir).replace(/\/+$/, "");
+  const templatesPrefix = cleanRoot ? `${cleanRoot}/templates/` : "";
+
+  const inferOrigin = (scriptPath, fallback = "user") => {
+    const nPath = norm(scriptPath);
+    if (!nPath) return fallback;
+    const matchByPath = list.find((s) => s && norm(s.path) === nPath);
+    if (matchByPath && (matchByPath.origin === "user" || matchByPath.origin === "bundled")) {
+      return matchByPath.origin;
+    }
+    if (templatesPrefix && nPath.startsWith(templatesPrefix)) {
+      return "bundled";
+    }
+    const base = basenameOf(nPath).toLowerCase();
+    const matchByName = list.find(
+      (s) => s && typeof s.name === "string" && s.name.toLowerCase() === base,
+    );
+    if (matchByName && (matchByName.origin === "user" || matchByName.origin === "bundled")) {
+      return matchByName.origin;
+    }
+    return fallback;
+  };
+
+  if (typeof activePath === "string" && activePath.trim().length > 0) {
+    const trimmed = activePath.trim();
+    return {
+      path: trimmed,
+      name: basenameOf(trimmed),
+      origin: inferOrigin(trimmed, "user"),
+    };
+  }
+
+  if (modeId && modeId !== "off") {
+    const matchedPath = findVpyScriptForMode(modeId, list);
+    if (matchedPath) {
+      return {
+        path: matchedPath,
+        name: basenameOf(matchedPath),
+        origin: inferOrigin(matchedPath, "user"),
+      };
+    }
+    const modeDef = VAPOURSYNTH_MODES.find((m) => m.id === modeId);
+    if (modeDef && modeDef.templateFile && cleanRoot) {
+      const bundledPath = `${cleanRoot}/templates/${modeDef.templateFile}`;
+      return {
+        path: bundledPath,
+        name: modeDef.templateFile,
+        origin: "bundled",
+      };
+    }
+  }
+
+  return null;
 }
 
 function readNum(obj, snake, camel, fallback = 0) {

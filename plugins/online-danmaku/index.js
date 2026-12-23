@@ -382,13 +382,31 @@ export function activate(ctx) {
     }
   }
 
+  function syncTrayStatus() {
+    if (!ctx.ui || typeof ctx.ui.setTrayStatus !== "function") return;
+    if (state.config.enabled && state.danmakuCount > 0) {
+      ctx.ui.setTrayStatus({
+        text: tr("tray.status", {
+          plugin: tr("plugin.name"),
+          count: state.danmakuCount,
+        }),
+        active: true,
+      });
+    } else {
+      ctx.ui.setTrayStatus(null);
+    }
+  }
+
   function syncToolbarBadge() {
-    if (!ctx.ui || typeof ctx.ui.updateSlot !== "function") return;
     const on = Boolean(state.config.enabled);
-    ctx.ui.updateSlot("online-danmaku-toolbar", {
-      badge: on ? (state.danmakuCount > 0 ? "ON" : undefined) : "OFF",
-      title: on ? tr("toolbar.on") : tr("toolbar.off"),
-    });
+    if (ctx.ui && typeof ctx.ui.updateSlot === "function") {
+      ctx.ui.updateSlot("online-danmaku-toolbar", {
+        badge: on && state.danmakuCount > 0 ? String(state.danmakuCount) : undefined,
+        active: on,
+        title: on ? tr("toolbar.on") : tr("toolbar.off"),
+      });
+    }
+    syncTrayStatus();
   }
 
   function stopQrPolling() {
@@ -652,7 +670,7 @@ export function activate(ctx) {
     notifyUI();
   }
 
-  function renderAuthSection(surface) {
+  function renderAuthSection() {
     const authSection = el("div", { className: "od-section" }, [
       el("div", { className: "od-head" }, [
         el("h4", { className: "od-title", textContent: tr("section.account") }),
@@ -667,12 +685,6 @@ export function activate(ctx) {
           : null,
       ]),
     ]);
-
-    if (surface === "settings") {
-      authSection.appendChild(
-        el("div", { className: "od-muted", textContent: tr("settings.desc") }),
-      );
-    }
 
     if (state.authSummary.loggedIn) {
       authSection.appendChild(
@@ -1009,7 +1021,7 @@ export function activate(ctx) {
     root.appendChild(danmakuSection);
 
     // 3. Bilibili QR Account section
-    root.appendChild(renderAuthSection("inspector"));
+    root.appendChild(renderAuthSection());
 
     container.textContent = "";
     container.appendChild(root);
@@ -1023,7 +1035,7 @@ export function activate(ctx) {
         "data-surface": "settings",
         "data-theme": theme || "dark",
       },
-      [renderAuthSection("settings")],
+      [renderAuthSection()],
     );
     container.textContent = "";
     container.appendChild(root);
@@ -1142,9 +1154,9 @@ export function activate(ctx) {
 
   ctx.ui.registerSlot("toolbar-action", {
     id: "online-danmaku-toolbar",
-    title: tr("toolbar.tooltip"),
-    titleKey: "toolbar.tooltip",
+    title: state.config.enabled ? tr("toolbar.on") : tr("toolbar.off"),
     icon: "message-square",
+    active: Boolean(state.config.enabled),
     order: 30,
     onClick() {
       state.config.enabled = !state.config.enabled;
@@ -1207,6 +1219,9 @@ export function activate(ctx) {
     if (renderer) {
       renderer.destroy();
       renderer = null;
+    }
+    if (ctx.ui && typeof ctx.ui.setTrayStatus === "function") {
+      ctx.ui.setTrayStatus(null);
     }
     removeStyle();
   };

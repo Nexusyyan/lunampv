@@ -2,7 +2,7 @@
   "id": "watch-together",
   "name": "Watch Together",
   "version": "0.1.0",
-  "description": "Synchronized watch rooms with drift-compensated playback, zero-copy local HTTP Range streaming, chat, and floating HUD reactions.",
+  "description": "Synced watch rooms with chat",
   "author": "LunaMPV",
   "apiVersion": "1.0",
   "entry": "index.js",
