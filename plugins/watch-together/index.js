@@ -635,44 +635,73 @@ const PLUGIN_CSS = `
   pointer-events: none;
   overflow: hidden;
 }
-.wt-bubble {
+.wt-dm-item {
   position: absolute;
-  bottom: 96px;
+  left: 0;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  padding: 6px 13px;
-  border-radius: var(--radius-pill, 999px);
-  background: var(--color-cinema-hud-bg, rgba(15, 20, 31, 0.68));
-  border: 1px solid var(--color-cinema-hairline, rgba(226, 238, 255, 0.22));
-  box-shadow:
-    inset 0 1px 0 var(--color-cinema-specular, rgba(255, 255, 255, 0.16)),
-    0 8px 24px rgba(0, 0, 0, 0.34);
-  color: var(--color-cinema-text-primary, #f8fafc);
-  font-family: var(--font-label, -apple-system, BlinkMacSystemFont, sans-serif);
-  font-size: 12.5px;
-  font-weight: 500;
+  gap: 8px;
+  white-space: nowrap;
   pointer-events: none;
-  opacity: 0;
-  transform: translate3d(0, 12px, 0) scale(0.94);
-  animation: wt-float-up 2500ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform;
+  transform: translate3d(102vw, 0, 0);
+  animation: wt-dm-scroll var(--wt-dm-dur, 8.2s) linear forwards;
 }
-.wt-bubble-emoji {
-  font-size: 18px;
+.wt-dm-chat {
+  font-family: var(--font-body, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif);
+  font-size: 19px;
+  font-weight: 600;
+  color: #ffffff;
+  text-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.92),
+    0 0 6px rgba(0, 0, 0, 0.72),
+    1px 1px 0 rgba(0, 0, 0, 0.85),
+    -1px -1px 0 rgba(0, 0, 0, 0.85);
+}
+.wt-dm-author {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(15, 20, 31, 0.62);
+  border: 1px solid rgba(226, 238, 255, 0.24);
+  font-size: 12px;
+  font-weight: 600;
+  color: #e2e8f0;
+  text-shadow: none;
+}
+.wt-dm-author[data-self="true"] {
+  background: rgba(37, 99, 235, 0.72);
+  border-color: rgba(168, 199, 250, 0.55);
+  color: #ffffff;
+}
+.wt-dm-reaction {
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgba(15, 20, 31, 0.64);
+  border: 1px solid rgba(226, 238, 255, 0.22);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 6px 20px rgba(0, 0, 0, 0.34);
+  color: #f8fafc;
+  font-size: 13px;
+  font-weight: 600;
+}
+.wt-dm-emoji {
+  font-size: 22px;
   line-height: 1;
 }
-@keyframes wt-float-up {
-  0% { opacity: 0; transform: translate3d(0, 14px, 0) scale(0.9); }
-  14% { opacity: 1; transform: translate3d(0, 0px, 0) scale(1); }
-  75% { opacity: 0.96; transform: translate3d(0, -112px, 0) scale(1); }
-  100% { opacity: 0; transform: translate3d(0, -168px, 0) scale(0.96); }
+@keyframes wt-dm-scroll {
+  0% { transform: translate3d(102vw, 0, 0); }
+  100% { transform: translate3d(-120%, 0, 0); }
 }
 @media (prefers-reduced-motion: reduce) {
   .wt-btn, .wt-react-btn, .wt-emoji-cell, .wt-switch, .wt-switch::after { transition: none; }
-  .wt-bubble {
+  .wt-dm-item {
     animation: none;
-    opacity: 0.92;
-    transform: translate3d(0, -32px, 0);
+    left: auto;
+    right: 24px;
+    transform: none;
   }
 }
 `;
@@ -758,6 +787,7 @@ export function activate(ctx) {
     roomCode: generateRoomCode(6),
     passcode: "",
     autoLoadStream: true,
+    showRoomDanmaku: true,
     status: "disconnected",
     connId: null,
     clientId: null,
@@ -790,6 +820,7 @@ export function activate(ctx) {
   let unsubWsMsg = null;
   let unsubWsClose = null;
   let overlayContainer = null;
+  const danmakuLaneFreeAt = new Array(8).fill(0);
   const activeTimers = new Set();
   const uiListeners = new Set();
 
@@ -852,21 +883,61 @@ export function activate(ctx) {
     }
   }
 
-  function spawnOverlayBubble(emoji, nickname) {
-    if (!overlayContainer || typeof document === "undefined") return;
-    const glyph = displayReactionEmoji(emoji);
-    const rightPct = 8 + Math.floor(Math.random() * 24);
-    const bubble = el("div", { className: "wt-bubble" }, [
-      el("span", { className: "wt-bubble-emoji", textContent: glyph }),
-      nickname ? el("span", { textContent: nickname }) : null,
-    ]);
-    bubble.style.right = `${rightPct}%`;
-    overlayContainer.appendChild(bubble);
+  function pickDanmakuLane(holdMs) {
+    const now = Date.now();
+    let bestIdx = 0;
+    let bestTime = Infinity;
+    for (let i = 0; i < danmakuLaneFreeAt.length; i++) {
+      if (danmakuLaneFreeAt[i] <= now) {
+        danmakuLaneFreeAt[i] = now + holdMs;
+        return i;
+      }
+      if (danmakuLaneFreeAt[i] < bestTime) {
+        bestTime = danmakuLaneFreeAt[i];
+        bestIdx = i;
+      }
+    }
+    danmakuLaneFreeAt[bestIdx] = Math.max(now, bestTime) + holdMs;
+    return bestIdx;
+  }
+
+  function spawnRoomDanmaku({ kind, nickname, text, emoji, isSelf }) {
+    if (!state.showRoomDanmaku || !overlayContainer || typeof document === "undefined") {
+      return;
+    }
+    const isReaction = kind === "reaction";
+    const durationMs = isReaction ? 6600 : 8400;
+    const lane = pickDanmakuLane(isReaction ? 1800 : 2800);
+    const topPx = 56 + lane * 42;
+
+    let item;
+    if (isReaction) {
+      const glyph = displayReactionEmoji(emoji);
+      item = el("div", { className: "wt-dm-item wt-dm-reaction" }, [
+        el("span", { className: "wt-dm-emoji", textContent: glyph }),
+        nickname ? el("span", { textContent: nickname }) : null,
+      ]);
+    } else {
+      item = el("div", { className: "wt-dm-item wt-dm-chat" }, [
+        nickname
+          ? el("span", {
+              className: "wt-dm-author",
+              "data-self": isSelf ? "true" : "false",
+              textContent: nickname,
+            })
+          : null,
+        el("span", { textContent: String(text || "") }),
+      ]);
+    }
+
+    item.style.top = `${topPx}px`;
+    item.style.setProperty("--wt-dm-dur", `${(durationMs / 1000).toFixed(1)}s`);
+    overlayContainer.appendChild(item);
 
     const timer = setTimeout(() => {
       activeTimers.delete(timer);
-      if (bubble.parentNode) bubble.parentNode.removeChild(bubble);
-    }, 2600);
+      if (item.parentNode) item.parentNode.removeChild(item);
+    }, durationMs + 300);
     activeTimers.add(timer);
   }
 
@@ -887,6 +958,9 @@ export function activate(ctx) {
         if (typeof saved.autoLoadStream === "boolean") {
           state.autoLoadStream = saved.autoLoadStream;
         }
+        if (typeof saved.showRoomDanmaku === "boolean") {
+          state.showRoomDanmaku = saved.showRoomDanmaku;
+        }
       }
     } catch {
       // Ignore storage errors.
@@ -902,6 +976,7 @@ export function activate(ctx) {
         serverToken: state.serverToken,
         nickname: state.nickname,
         autoLoadStream: state.autoLoadStream,
+        showRoomDanmaku: state.showRoomDanmaku,
       });
     } catch {
       // Ignore storage errors.
@@ -1135,19 +1210,32 @@ export function activate(ctx) {
         break;
       }
       case "chat": {
+        const senderName = msg.nickname || "Peer";
+        const chatText = String(msg.text || "");
         state.chat.push({
           fromId: msg.from_id || "",
-          nickname: msg.nickname || "Peer",
-          text: String(msg.text || ""),
+          nickname: senderName,
+          text: chatText,
           ts: msg.server_ts_ms || Date.now(),
         });
         if (state.chat.length > 80) state.chat.shift();
+        spawnRoomDanmaku({
+          kind: "chat",
+          nickname: senderName,
+          text: chatText,
+          isSelf: Boolean(state.clientId && msg.from_id === state.clientId),
+        });
         notifyUI();
         break;
       }
       case "reaction": {
         if (normalizeReactionEmoji(msg.emoji)) {
-          spawnOverlayBubble(msg.emoji, msg.nickname || "");
+          spawnRoomDanmaku({
+            kind: "reaction",
+            nickname: msg.nickname || "",
+            emoji: msg.emoji,
+            isSelf: Boolean(state.clientId && msg.from_id === state.clientId),
+          });
         }
         break;
       }
@@ -1994,7 +2082,23 @@ export function activate(ctx) {
     }
 
     const chatCard = el("div", { className: "wt-card" }, [
-      el("h4", { className: "wt-title", textContent: tr("section.chat") }),
+      el("div", { className: "wt-head" }, [
+        el("h4", { className: "wt-title", textContent: tr("section.chat") }),
+        el("label", { className: "wt-row", style: "cursor:pointer;font-size:11.5px;color:var(--wt-text-muted);" }, [
+          el("span", { textContent: tr("field.roomDanmaku") }),
+          el("input", {
+            type: "checkbox",
+            role: "switch",
+            className: "wt-switch",
+            "aria-label": tr("field.roomDanmaku"),
+            checked: state.showRoomDanmaku,
+            onChange: (e) => {
+              state.showRoomDanmaku = Boolean(e.target.checked);
+              void savePrefs();
+            },
+          }),
+        ]),
+      ]),
       reactionBar,
       emojiPanel,
       chatFeed,
