@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-const SNAPSHOT_REFRESH_INTERVAL: Duration = Duration::from_millis(160);
+const SNAPSHOT_REFRESH_INTERVAL: Duration = Duration::from_millis(100);
 const BENCHMARK_SAMPLE_INTERVAL: Duration = Duration::from_millis(200);
 
 enum WorkerMsg {

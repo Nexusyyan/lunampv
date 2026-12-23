@@ -22,6 +22,7 @@ import {
   fetchBilibiliCid,
   parseYtDlpJson,
   preferBilibiliOfficialCdns,
+  resolveBilibiliViaApi,
   selectQualityTier,
   validateStreamUrl,
 } from "./stream-resolver.js";
@@ -371,7 +372,8 @@ export function activate(ctx) {
     inputUrl: "",
     resolving: false,
     resolved: null,
-    selectedTierId: "1080P60",
+    selectedTierId: "auto",
+    preferredTierId: "auto",
     cidInput: "",
     danmakuCount: 0,
     config: { ...DEFAULT_DANMAKU_CONFIG },
@@ -517,9 +519,12 @@ export function activate(ctx) {
     notifyUI();
   }
 
-  async function playResolvedTier(tier) {
+  async function playResolvedTier(tier, userChosen = false) {
     if (!tier || !ctx.mpv || typeof ctx.mpv.openUrl !== "function") return;
     state.selectedTierId = tier.id;
+    if (userChosen) {
+      state.preferredTierId = tier.id;
+    }
     const title = state.resolved ? state.resolved.title : undefined;
     await ctx.mpv.openUrl(
       tier.videoUrl,
@@ -556,47 +561,60 @@ export function activate(ctx) {
         cookieHeader = formatCookieHeader(cookies);
       }
 
-      const args = buildYtDlpArgs(check.url, { cookieHeader });
-      const res = await ctx.subprocess.run("yt-dlp", args, 45000);
-      const exitCode =
-        res && res.exit_code !== undefined ? res.exit_code : res ? res.code : 1;
-      if (exitCode !== 0 || !res.stdout) {
-        throw new Error(
-          (res && res.stderr ? res.stderr.trim().slice(0, 180) : "") ||
-            `yt-dlp exited with code ${exitCode}`,
-        );
-      }
-
-      let resolved = parseYtDlpJson(res.stdout, check.url);
-      if (resolved.sourceKind === "bilibili" && !resolved.cid && resolved.bvid && ctx.httpFetch) {
+      let resolved = null;
+      // For logged-in Bilibili playback, query Bilibili's WBI playurl API directly so VIP tiers
+      // (4K, 1080P60, 1080P+) and official non-PCDN backup CDNs are returned without yt-dlp cookie limits.
+      if (check.kind === "bilibili" && cookieHeader && ctx.httpFetch) {
         try {
-          resolved.cid = await fetchBilibiliCid(
-            ctx.httpFetch,
-            resolved.bvid,
-            resolved.page,
-            cookieHeader,
-          );
+          resolved = await resolveBilibiliViaApi(ctx.httpFetch, check.url, cookieHeader);
         } catch {
-          // Non-fatal: user can still play video without auto danmaku.
+          resolved = null;
         }
       }
-      if (resolved.sourceKind === "bilibili" && resolved.bvid && resolved.cid && ctx.httpFetch) {
-        try {
-          resolved = await preferBilibiliOfficialCdns(ctx.httpFetch, resolved, cookieHeader);
-        } catch {
-          // Non-fatal: fall back to yt-dlp returned stream URLs.
+
+      if (!resolved || resolved.tiers.length === 0) {
+        const args = buildYtDlpArgs(check.url, { cookieHeader });
+        const res = await ctx.subprocess.run("yt-dlp", args, 45000);
+        const exitCode =
+          res && res.exit_code !== undefined ? res.exit_code : res ? res.code : 1;
+        if (exitCode !== 0 || !res.stdout) {
+          throw new Error(
+            (res && res.stderr ? res.stderr.trim().slice(0, 180) : "") ||
+              `yt-dlp exited with code ${exitCode}`,
+          );
+        }
+
+        resolved = parseYtDlpJson(res.stdout, check.url);
+        if (resolved.sourceKind === "bilibili" && !resolved.cid && resolved.bvid && ctx.httpFetch) {
+          try {
+            resolved.cid = await fetchBilibiliCid(
+              ctx.httpFetch,
+              resolved.bvid,
+              resolved.page,
+              cookieHeader,
+            );
+          } catch {
+            // Non-fatal: user can still play video without auto danmaku.
+          }
+        }
+        if (resolved.sourceKind === "bilibili" && resolved.bvid && resolved.cid && ctx.httpFetch) {
+          try {
+            resolved = await preferBilibiliOfficialCdns(ctx.httpFetch, resolved, cookieHeader);
+          } catch {
+            // Non-fatal: fall back to yt-dlp returned stream URLs.
+          }
         }
       }
 
       state.resolved = resolved;
       if (resolved.cid) state.cidInput = resolved.cid;
 
-      const tier = selectQualityTier(resolved, state.selectedTierId);
+      const tier = selectQualityTier(resolved, state.preferredTierId);
       if (!tier) {
         throw new Error("No playable stream formats returned");
       }
 
-      await playResolvedTier(tier);
+      await playResolvedTier(tier, false);
       if (resolved.cid) {
         void loadBilibiliDanmakuByCid(resolved.cid);
       }
@@ -822,14 +840,27 @@ export function activate(ctx) {
       );
       const tierWrap = el("div", { className: "od-tiers" });
       for (const tier of state.resolved.tiers) {
+        const parts = [];
+        if (tier.description && tier.description !== tier.label) parts.push(tier.description);
+        if (tier.width && tier.height) parts.push(`${tier.width}x${tier.height}`);
+        if (tier.fps) parts.push(`${tier.fps}fps`);
+        if (tier.vcodec && tier.vcodec !== "unknown") parts.push(tier.vcodec.split(".")[0]);
+        if (tier.bitrateKbps > 0) {
+          parts.push(
+            tier.bitrateKbps >= 1000
+              ? `${(tier.bitrateKbps / 1000).toFixed(1)} Mbps`
+              : `${tier.bitrateKbps} kbps`,
+          );
+        }
         tierWrap.appendChild(
           el("button", {
             type: "button",
             className: "od-tier-btn",
             "data-active": state.selectedTierId === tier.id ? "true" : "false",
+            title: parts.join(" / ") || tier.label,
             textContent: tier.label,
             onClick: () => {
-              void playResolvedTier(tier);
+              void playResolvedTier(tier, true);
             },
           }),
         );
@@ -1069,10 +1100,14 @@ export function activate(ctx) {
             raw.time_pos !== undefined ? Number(raw.time_pos) : Number(raw.timePos);
           const paused = Boolean(raw.pause !== undefined ? raw.pause : raw.paused);
           const rate = Number(raw.speed !== undefined ? raw.speed : raw.rate) || 1.0;
+          const idle = Boolean(raw.idle_active !== undefined ? raw.idle_active : raw.idleActive);
+          const eof = Boolean(raw.eof_reached !== undefined ? raw.eof_reached : raw.eofReached);
           renderer.syncPlayback({
             timePos: Number.isFinite(timePos) ? timePos : 0,
             paused,
             rate,
+            idle,
+            eof,
           });
         })
       : null;

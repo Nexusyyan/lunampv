@@ -13,6 +13,7 @@ import {
   summarizeAuthState,
 } from "./bilibili-auth.js";
 import {
+  DanmakuCanvasRenderer,
   DanmakuLayoutEngine,
   compileBlocklist,
   filterDanmakuItems,
@@ -31,13 +32,17 @@ import {
 import {
   applyBilibiliOfficialCdns,
   buildYtDlpArgs,
+  computeWbiMixinKey,
   detectSourceKind,
   extractBilibiliMeta,
   isBilibiliPcdnUrl,
+  md5Hex,
   normalizeInputUrl,
+  parseBilibiliPlayurl,
   parseYtDlpJson,
   redactArgsForLog,
   selectQualityTier,
+  signWbiParams,
 } from "./stream-resolver.js";
 
 const PLUGIN_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -260,7 +265,7 @@ test("stream-resolver selects quality tiers, pairs best audio, extracts BV/CID, 
   assert.equal(resolved.cid, "987654321");
   assert.deepEqual(
     resolved.tiers.map((t) => t.id),
-    ["4K", "1080P60", "720P"],
+    ["4K60", "1080P60", "720P"],
   );
 
   const chosen = selectQualityTier(resolved, "1080P60");
@@ -347,6 +352,187 @@ test("stream-resolver detects Bilibili PCDN/MCDN URLs and upgrades to official b
     "https://cn-gddg-ct-01-12.bilivideo.com/720.m4s?os=bcache",
   );
   assert.equal(upgraded.tiers[1].audioUrl, officialAudio);
+});
+
+test("WBI MD5 signer and parseBilibiliPlayurl dynamically expose 4K, 1080P+, 1080P, 720P, 480P, and 360P", () => {
+  // RFC 1321 MD5 test vectors.
+  assert.equal(md5Hex(""), "d41d8cd98f00b204e9800998ecf8427e");
+  assert.equal(md5Hex("abc"), "900150983cd24fb0d6963f7d28e17f72");
+  assert.equal(md5Hex("message digest"), "f96b697d7cb7938d525a2f31aaf161d0");
+
+  const imgKey = "7cd084941338484aae1ad9425b84077c";
+  const subKey = "4932caff0ff746eab6f01bf08b70ac45";
+  const mixinKey = computeWbiMixinKey(
+    `https://i0.hdslb.com/bfs/wbi/${imgKey}.png`,
+    `https://i0.hdslb.com/bfs/wbi/${subKey}.png`,
+  );
+  assert.equal(mixinKey, "ea1db124af3c7062474693fa704f4ff8");
+
+  const signed = signWbiParams({ foo: "114", bar: "514", baz: 1919810 }, mixinKey, 1702204169);
+  assert.ok(signed.includes("wts=1702204169"));
+  assert.ok(signed.includes("w_rid="));
+
+  const playurlJson = {
+    code: 0,
+    data: {
+      timelength: 128470,
+      support_formats: [
+        { quality: 120, display_desc: "4K", new_description: "4K UHD" },
+        { quality: 112, display_desc: "1080P", new_description: "1080P High Bitrate" },
+        { quality: 80, display_desc: "1080P", new_description: "1080P HD" },
+        { quality: 64, display_desc: "720P", new_description: "720P" },
+        { quality: 32, display_desc: "480P", new_description: "480P" },
+        { quality: 16, display_desc: "360P", new_description: "360P" },
+      ],
+      dash: {
+        video: [
+          {
+            id: 120,
+            width: 3840,
+            height: 2160,
+            frameRate: "30.000",
+            bandwidth: 8400000,
+            codecs: "avc1.640033",
+            baseUrl: "https://node.edge.mountaintoys.cn:4483/v-1-30120.m4s?os=mcdn",
+            backupUrl: ["https://upos-sz-mirrorcoso1.bilivideo.com/v-1-30120.m4s?os=upos"],
+          },
+          {
+            id: 112,
+            width: 1920,
+            height: 1080,
+            frameRate: "30.000",
+            bandwidth: 4200000,
+            codecs: "avc1.640032",
+            baseUrl: "https://cn-gddg-ct-01-12.bilivideo.com/v-1-30112.m4s?os=bcache",
+          },
+          {
+            id: 80,
+            width: 1920,
+            height: 1080,
+            frameRate: "30.000",
+            bandwidth: 1400000,
+            codecs: "avc1.640032",
+            baseUrl: "https://cn-gddg-ct-01-12.bilivideo.com/v-1-30080.m4s?os=bcache",
+          },
+          {
+            id: 64,
+            width: 1280,
+            height: 720,
+            frameRate: "30.000",
+            bandwidth: 900000,
+            codecs: "avc1.640028",
+            baseUrl: "https://cn-gddg-ct-01-12.bilivideo.com/v-1-30064.m4s?os=bcache",
+          },
+          {
+            id: 32,
+            width: 852,
+            height: 480,
+            frameRate: "30.000",
+            bandwidth: 500000,
+            codecs: "avc1.64001F",
+            baseUrl: "https://cn-gddg-ct-01-12.bilivideo.com/v-1-30032.m4s?os=bcache",
+          },
+          {
+            id: 16,
+            width: 640,
+            height: 360,
+            frameRate: "30.000",
+            bandwidth: 300000,
+            codecs: "avc1.64001E",
+            baseUrl: "https://cn-gddg-ct-01-12.bilivideo.com/v-1-30016.m4s?os=bcache",
+          },
+        ],
+        audio: [
+          {
+            id: 30280,
+            bandwidth: 128000,
+            codecs: "mp4a.40.2",
+            baseUrl: "https://node.edge.mountaintoys.cn:4483/a-1-30280.m4s?os=mcdn",
+            backupUrl: ["https://upos-sz-mirrorhwo1.bilivideo.com/a-1-30280.m4s?os=upos"],
+          },
+        ],
+      },
+    },
+  };
+
+  const resolved = parseBilibiliPlayurl(playurlJson, {
+    title: "GPU Report",
+    bvid: "BV1oSUyz4EJN",
+    cid: "44677597675",
+  });
+  assert.deepEqual(
+    resolved.tiers.map((t) => t.id),
+    ["4K", "1080P+", "1080P", "720P", "480P", "360P"],
+  );
+  // PCDN baseUrl must automatically upgrade to official backupUrl.
+  assert.equal(
+    resolved.tiers[0].videoUrl,
+    "https://upos-sz-mirrorcoso1.bilivideo.com/v-1-30120.m4s?os=upos",
+  );
+  assert.equal(
+    resolved.tiers[0].audioUrl,
+    "https://upos-sz-mirrorhwo1.bilivideo.com/a-1-30280.m4s?os=upos",
+  );
+  // Default auto selection picks highest available tier (4K).
+  assert.equal(selectQualityTier(resolved, "auto").id, "4K");
+
+  // Generic yt-dlp parsing must dynamically label 2K (1440P) and 360P instead of dumping 360P into "Best".
+  const ytResolved = parseYtDlpJson({
+    title: "YouTube Sample",
+    webpage_url: "https://www.youtube.com/watch?v=demo",
+    formats: [
+      { format_id: "271", height: 1440, width: 2560, fps: 60, vcodec: "vp9", acodec: "none", tbr: 9000, url: "https://cdn.example/2k.webm" },
+      { format_id: "18", height: 360, width: 640, fps: 30, vcodec: "avc1", acodec: "mp4a", tbr: 500, url: "https://cdn.example/360.mp4" },
+    ],
+  });
+  assert.deepEqual(
+    ytResolved.tiers.map((t) => t.id),
+    ["2K60", "360P"],
+  );
+});
+
+test("DanmakuCanvasRenderer clock stays strictly monotonic under lagged telemetry polls and freezes on stall", () => {
+  let fakeNow = 1000;
+  const engine = new DanmakuLayoutEngine();
+  engine.setItems([{ id: "1", seq: 0, time: 1.0, kind: "scroll", color: "#ffffff", text: "Smooth" }]);
+
+  const renderer = new DanmakuCanvasRenderer(null, engine, { now: () => fakeNow });
+
+  // Initial playing sample at t=10.00s.
+  renderer.syncPlayback({ timePos: 10.0, paused: false, rate: 1.0 });
+  renderer._advanceClockTo(1000);
+
+  // Advance rAF frames smoothly to 10.20s (200ms).
+  fakeNow = 1050;
+  const t1 = renderer._advanceClockTo(fakeNow);
+  fakeNow = 1100;
+  const t2 = renderer._advanceClockTo(fakeNow);
+  fakeNow = 1150;
+  const t3 = renderer._advanceClockTo(fakeNow);
+  fakeNow = 1200;
+  const t4 = renderer._advanceClockTo(fakeNow);
+  assert.ok(t1 < t2 && t2 < t3 && t3 < t4);
+
+  // Lagged telemetry snapshot arrives at wall=1200ms reporting 10.09s (110ms behind true playback).
+  // The clock must NOT jump backward!
+  renderer.syncPlayback({ timePos: 10.09, paused: false, rate: 1.0 });
+  fakeNow = 1216;
+  const t5 = renderer._advanceClockTo(fakeNow);
+  assert.ok(t5 > t4, `expected strictly monotonic time after lagged poll, got ${t5} <= ${t4}`);
+  assert.equal(renderer.rateCorrection, 1.0, "drift within 180ms deadband must keep 1.0x rate");
+
+  // Genuine stall (same timePos repeated across 2 polls) freezes the clock cleanly.
+  fakeNow = 1400;
+  renderer.syncPlayback({ timePos: 10.09, paused: false, rate: 1.0 });
+  fakeNow = 1600;
+  renderer.syncPlayback({ timePos: 10.09, paused: false, rate: 1.0 });
+  assert.equal(renderer.buffering, true);
+
+  // Real user seek (>1.2s jump) snaps immediately.
+  fakeNow = 1800;
+  renderer.syncPlayback({ timePos: 45.0, paused: false, rate: 1.0 });
+  assert.equal(renderer.buffering, false);
+  assert.equal(renderer.mediaTime, 45.0);
 });
 
 test("QR encoder produces valid ISO/IEC 18004 matrices for short and real Bilibili passport URLs", () => {

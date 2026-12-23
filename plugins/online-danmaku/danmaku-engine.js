@@ -1,4 +1,5 @@
-// 60fps HTML5 Canvas danmaku engine with Bilibili XML parser and collision-free lane allocation.
+// 60/120fps HTML5 Canvas danmaku engine with Bilibili XML parser, collision-free lane allocation,
+// monotonic phase-locked clock (eliminating telemetry polling jitter), and offscreen sprite caching.
 
 export const DEFAULT_DANMAKU_CONFIG = Object.freeze({
   enabled: true,
@@ -10,6 +11,9 @@ export const DEFAULT_DANMAKU_CONFIG = Object.freeze({
   fixedDurationSec: 4.5,
   blocklistText: "",
 });
+
+const DANMAKU_FONT_FAMILY =
+  '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif';
 
 export function decodeXmlEntities(input) {
   if (typeof input !== "string") return "";
@@ -313,6 +317,7 @@ export class DanmakuLayoutEngine {
           speedPx,
           x: viewportWidth - (t - item.time) * speedPx,
           y,
+          _sprite: null,
         });
       } else if (item.kind === "top") {
         const lane = this._allocateFixedLane("top", t, maxLanes);
@@ -331,6 +336,7 @@ export class DanmakuLayoutEngine {
           speedPx: 0,
           x: (viewportWidth - width) / 2,
           y,
+          _sprite: null,
         });
       } else if (item.kind === "bottom") {
         const lane = this._allocateFixedLane("bottom", t, maxLanes);
@@ -352,12 +358,26 @@ export class DanmakuLayoutEngine {
           speedPx: 0,
           x: (viewportWidth - width) / 2,
           y,
+          _sprite: null,
         });
       }
     }
 
     return this.active;
   }
+}
+
+function createSpriteCanvas(pixelW, pixelH) {
+  if (typeof document !== "undefined" && typeof document.createElement === "function") {
+    const c = document.createElement("canvas");
+    c.width = pixelW;
+    c.height = pixelH;
+    return c;
+  }
+  if (typeof OffscreenCanvas === "function") {
+    return new OffscreenCanvas(pixelW, pixelH);
+  }
+  return null;
 }
 
 export class DanmakuCanvasRenderer {
@@ -367,9 +387,14 @@ export class DanmakuCanvasRenderer {
     this.engine = engine;
     this.rafId = null;
     this.paused = true;
+    this.buffering = false;
     this.playbackRate = 1.0;
-    this.anchorMediaTime = 0;
-    this.anchorWallMs = 0;
+    this.rateCorrection = 1.0;
+    this.clockInitialized = false;
+    this.mediaTime = 0;
+    this.lastClockMs = 0;
+    this.lastTelemetryPos = null;
+    this.stallPolls = 0;
     this.width = 0;
     this.height = 0;
     this.dpr = 1;
@@ -377,7 +402,7 @@ export class DanmakuCanvasRenderer {
 
     if (this.ctx2d) {
       this.engine.measureFn = (text, fontSize) => {
-        this.ctx2d.font = `600 ${fontSize}px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif`;
+        this.ctx2d.font = `600 ${fontSize}px ${DANMAKU_FONT_FAMILY}`;
         return Math.ceil(this.ctx2d.measureText(text).width);
       };
     }
@@ -397,47 +422,151 @@ export class DanmakuCanvasRenderer {
     this.canvas.style.width = `${safeW}px`;
     this.canvas.style.height = `${safeH}px`;
     this.ctx2d.setTransform(safeDpr, 0, 0, safeDpr, 0, 0);
-    if (this.paused) {
-      this.renderOnce(this.anchorMediaTime);
+    if (this.paused || this.buffering) {
+      this.renderOnce(this.mediaTime);
     }
   }
 
-  syncPlayback({ timePos, paused, rate }) {
+  _advanceClockTo(nowMs) {
+    if (!this.clockInitialized) {
+      this.lastClockMs = nowMs;
+      return this.mediaTime;
+    }
+    if (this.paused || this.buffering || this.lastClockMs <= 0) {
+      this.lastClockMs = nowMs;
+      return this.mediaTime;
+    }
+    const rawDt = (nowMs - this.lastClockMs) / 1000;
+    this.lastClockMs = nowMs;
+    if (rawDt > 0) {
+      // Clamp dt to 100ms so background tab sleep never teleports comments.
+      const dt = Math.min(rawDt, 0.1);
+      this.mediaTime += dt * this.playbackRate * this.rateCorrection;
+    }
+    return this.mediaTime;
+  }
+
+  syncPlayback({ timePos, paused, rate, idle, eof }) {
     const now = this.nowFn();
-    const prevTime = this.getInterpolatedTime(now);
-    const nextPos = typeof timePos === "number" && Number.isFinite(timePos) ? Math.max(0, timePos) : prevTime;
-    const nextPaused = Boolean(paused);
+    const prevClock = this.getInterpolatedTime(now);
+    const nextPos =
+      typeof timePos === "number" && Number.isFinite(timePos) ? Math.max(0, timePos) : prevClock;
+    const nextPaused = Boolean(paused || idle || eof);
     const nextRate = typeof rate === "number" && rate > 0 ? rate : 1.0;
 
-    if (Math.abs(nextPos - prevTime) > 1.2) {
-      this.engine.seek(nextPos);
+    if (!this.clockInitialized) {
+      this.clockInitialized = true;
+      this.mediaTime = nextPos;
+      this.lastClockMs = 0;
+      this.paused = nextPaused;
+      this.buffering = false;
+      this.playbackRate = nextRate;
+      this.rateCorrection = 1.0;
+      this.lastTelemetryPos = nextPos;
+      this.stallPolls = 0;
+      this._updateLoopState();
+      if (this.paused) this.renderOnce(nextPos);
+      return;
     }
 
-    this.anchorMediaTime = nextPos;
-    this.anchorWallMs = now;
-    this.paused = nextPaused;
+    // Detect real seek jumps (backward or forward > 1.2s).
+    const rawDelta = Math.abs(nextPos - prevClock);
+    if (rawDelta > 1.2) {
+      this.engine.seek(nextPos);
+      this.mediaTime = nextPos;
+      this.lastClockMs = 0;
+      this.rateCorrection = 1.0;
+      this.buffering = false;
+      this.stallPolls = 0;
+      this.paused = nextPaused;
+      this.playbackRate = nextRate;
+      this.lastTelemetryPos = nextPos;
+      this._updateLoopState();
+      if (this.paused) this.renderOnce(nextPos);
+      return;
+    }
+
+    if (nextPaused) {
+      this.mediaTime = nextPos;
+      this.lastClockMs = 0;
+      this.paused = true;
+      this.buffering = false;
+      this.playbackRate = nextRate;
+      this.rateCorrection = 1.0;
+      this.stallPolls = 0;
+      this.lastTelemetryPos = nextPos;
+      this._updateLoopState();
+      this.renderOnce(nextPos);
+      return;
+    }
+
+    const wasPaused = this.paused;
+    this.paused = false;
     this.playbackRate = nextRate;
 
-    this._updateLoopState();
-    if (this.paused) {
-      this.renderOnce(nextPos);
+    if (wasPaused) {
+      this.mediaTime = nextPos;
+      this.lastClockMs = 0;
+      this.buffering = false;
+      this.rateCorrection = 1.0;
+      this.stallPolls = 0;
+      this.lastTelemetryPos = nextPos;
+      this._updateLoopState();
+      return;
     }
+
+    // Detect genuine network buffering / decoder stall (unchanged time_pos across >= 2 polls).
+    const prevTel = this.lastTelemetryPos;
+    this.lastTelemetryPos = nextPos;
+    if (prevTel !== null && Math.abs(nextPos - prevTel) < 0.005) {
+      this.stallPolls += 1;
+      if (this.stallPolls >= 2) {
+        this.buffering = true;
+        this.lastClockMs = 0;
+        this.rateCorrection = 1.0;
+        this._updateLoopState();
+        return;
+      }
+    } else {
+      const wasBuffering = this.buffering;
+      this.stallPolls = 0;
+      this.buffering = false;
+      if (wasBuffering) {
+        this.mediaTime = nextPos;
+        this.lastClockMs = 0;
+        this.rateCorrection = 1.0;
+        this._updateLoopState();
+        return;
+      }
+    }
+
+    // Phase-locked loop with deadband: never snap mediaTime or touch lastClockMs during
+    // continuous playback so rAF vsync deltas stay strictly monotonic and jitter-free.
+    const estimatedLivePos = nextPos + 0.05 * nextRate;
+    const err = estimatedLivePos - prevClock;
+    if (Math.abs(err) <= 0.18) {
+      this.rateCorrection = 1.0;
+    } else {
+      this.rateCorrection = Math.max(0.92, Math.min(1.08, 1.0 + err * 0.18));
+    }
+
+    this._updateLoopState();
   }
 
   getInterpolatedTime(nowMs = this.nowFn()) {
-    if (this.paused || this.anchorWallMs <= 0) {
-      return this.anchorMediaTime;
+    if (!this.clockInitialized || this.paused || this.buffering || this.lastClockMs <= 0) {
+      return this.mediaTime;
     }
-    const elapsedSec = Math.max(0, (nowMs - this.anchorWallMs) / 1000);
-    return this.anchorMediaTime + elapsedSec * this.playbackRate;
+    const elapsedSec = Math.min(0.1, Math.max(0, (nowMs - this.lastClockMs) / 1000));
+    return this.mediaTime + elapsedSec * this.playbackRate * this.rateCorrection;
   }
 
   refreshLoop() {
     this._updateLoopState();
     if (!this.engine.config.enabled) {
       this.clearCanvas();
-    } else if (this.paused) {
-      this.renderOnce(this.anchorMediaTime);
+    } else if (this.paused || this.buffering) {
+      this.renderOnce(this.mediaTime);
     }
   }
 
@@ -446,6 +575,7 @@ export class DanmakuCanvasRenderer {
       Boolean(this.canvas && this.ctx2d) &&
       Boolean(this.engine.config.enabled) &&
       !this.paused &&
+      !this.buffering &&
       this.engine.getTotalCount() > 0 &&
       this.width > 0 &&
       this.height > 0
@@ -455,10 +585,13 @@ export class DanmakuCanvasRenderer {
   _updateLoopState() {
     if (this._shouldRunLoop()) {
       if (this.rafId === null && typeof requestAnimationFrame === "function") {
-        const tick = () => {
+        this.lastClockMs = 0;
+        const tick = (rafTs) => {
           this.rafId = null;
           if (!this._shouldRunLoop()) return;
-          this.renderOnce(this.getInterpolatedTime());
+          const now = typeof rafTs === "number" && Number.isFinite(rafTs) ? rafTs : this.nowFn();
+          const t = this._advanceClockTo(now);
+          this.renderOnce(t);
           this.rafId = requestAnimationFrame(tick);
         };
         this.rafId = requestAnimationFrame(tick);
@@ -474,6 +607,57 @@ export class DanmakuCanvasRenderer {
     this.ctx2d.clearRect(0, 0, this.width, this.height);
   }
 
+  _getOrBuildSprite(comment, fontSize) {
+    const existing = comment._sprite;
+    if (
+      existing &&
+      existing.fontSize === fontSize &&
+      existing.dpr === this.dpr &&
+      existing.color === comment.color
+    ) {
+      return existing;
+    }
+
+    const strokeW = Math.max(2, Math.round(fontSize * 0.13));
+    const padX = Math.ceil(strokeW + 2);
+    const padTop = Math.ceil(fontSize * 0.25 + strokeW);
+    const padBottom = Math.ceil(fontSize * 0.35 + strokeW);
+    const cssW = Math.max(16, Math.ceil(comment.width) + padX * 2);
+    const cssH = Math.ceil(fontSize + padTop + padBottom);
+    const pixelW = Math.max(1, Math.ceil(cssW * this.dpr));
+    const pixelH = Math.max(1, Math.ceil(cssH * this.dpr));
+
+    const offscreen = createSpriteCanvas(pixelW, pixelH);
+    if (!offscreen) return null;
+    const octx = offscreen.getContext("2d");
+    if (!octx) return null;
+
+    octx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    octx.font = `600 ${fontSize}px ${DANMAKU_FONT_FAMILY}`;
+    octx.textBaseline = "alphabetic";
+    octx.lineJoin = "round";
+    octx.lineWidth = strokeW;
+    octx.strokeStyle = "rgba(0, 0, 0, 0.78)";
+    octx.fillStyle = comment.color;
+
+    const baselineY = fontSize + padTop;
+    octx.strokeText(comment.text, padX, baselineY);
+    octx.fillText(comment.text, padX, baselineY);
+
+    const sprite = {
+      canvas: offscreen,
+      cssW,
+      cssH,
+      padX,
+      baselineY,
+      fontSize,
+      dpr: this.dpr,
+      color: comment.color,
+    };
+    comment._sprite = sprite;
+    return sprite;
+  }
+
   renderOnce(mediaTime) {
     if (!this.ctx2d || this.width <= 0 || this.height <= 0) return;
     this.ctx2d.clearRect(0, 0, this.width, this.height);
@@ -484,21 +668,35 @@ export class DanmakuCanvasRenderer {
 
     const opacity = Math.max(0.1, Math.min(1.0, Number(this.engine.config.opacity) || 0.88));
     const fontSize = Math.max(12, Math.min(48, Number(this.engine.config.fontSize) || 22));
+    const dpr = this.dpr || 1;
+
     this.ctx2d.save();
     this.ctx2d.globalAlpha = opacity;
-    this.ctx2d.font = `600 ${fontSize}px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif`;
-    this.ctx2d.textBaseline = "alphabetic";
-    this.ctx2d.lineJoin = "round";
-    this.ctx2d.lineWidth = Math.max(2, Math.round(fontSize * 0.13));
-    this.ctx2d.strokeStyle = "rgba(0, 0, 0, 0.72)";
 
+    let fallbackConfigured = false;
     for (let i = 0; i < comments.length; i++) {
       const c = comments[i];
-      const rx = Math.round(c.x);
-      const ry = Math.round(c.y);
-      this.ctx2d.strokeText(c.text, rx, ry);
-      this.ctx2d.fillStyle = c.color;
-      this.ctx2d.fillText(c.text, rx, ry);
+      const sprite = this._getOrBuildSprite(c, fontSize);
+      if (sprite) {
+        // Snap to physical Retina pixels (1/dpr) instead of coarse 1px CSS steps.
+        const drawX = Math.round((c.x - sprite.padX) * dpr) / dpr;
+        const drawY = Math.round((c.y - sprite.baselineY) * dpr) / dpr;
+        this.ctx2d.drawImage(sprite.canvas, drawX, drawY, sprite.cssW, sprite.cssH);
+      } else {
+        if (!fallbackConfigured) {
+          this.ctx2d.font = `600 ${fontSize}px ${DANMAKU_FONT_FAMILY}`;
+          this.ctx2d.textBaseline = "alphabetic";
+          this.ctx2d.lineJoin = "round";
+          this.ctx2d.lineWidth = Math.max(2, Math.round(fontSize * 0.13));
+          this.ctx2d.strokeStyle = "rgba(0, 0, 0, 0.78)";
+          fallbackConfigured = true;
+        }
+        const rx = Math.round(c.x * dpr) / dpr;
+        const ry = Math.round(c.y * dpr) / dpr;
+        this.ctx2d.strokeText(c.text, rx, ry);
+        this.ctx2d.fillStyle = c.color;
+        this.ctx2d.fillText(c.text, rx, ry);
+      }
     }
     this.ctx2d.restore();
   }
