@@ -11,7 +11,7 @@ pub use ffi::{
 };
 pub use types::{
     BenchmarkAccumulator, BenchmarkReport, ChapterInfo, MpvError, MpvInitConfig, MpvInitInfo,
-    MpvTelemetry, Result, TrackInfo, format_extra_http_headers, format_http_headers,
+    MpvMediaStats, MpvTelemetry, Result, TrackInfo, format_extra_http_headers, format_http_headers,
     format_shader_list, format_shader_list_with_sep, parse_chapter_list, parse_custom_option,
     parse_track_list, validate_screenshot_mode,
 };

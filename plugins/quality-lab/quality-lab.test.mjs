@@ -282,7 +282,7 @@ test("VapourSynth VF builder, parser, and origin resolver work across Windows an
   );
   assert.equal(
     vf1,
-    "format=yuv420p,vapoursynth=file=D\\:/Media/vs/mvtools_60.vpy:buffered-frames=4:concurrent-frames=4",
+    "format=yuv420p,vapoursynth=file=D\\:/Media/vs/mvtools_60.vpy:buffered-frames=4:concurrent-frames=8",
   );
 
   const parsedWin = extractVapourSynthScript(vf1);
@@ -297,7 +297,7 @@ test("VapourSynth VF builder, parser, and origin resolver work across Windows an
   );
   assert.equal(
     vf2,
-    "format=yuv420p,vapoursynth=file=/opt/vs/mvtools_display.vpy:buffered-frames=4:concurrent-frames=4",
+    "format=yuv420p,vapoursynth=file=/opt/vs/mvtools_display.vpy:buffered-frames=4:concurrent-frames=8",
   );
 
   assert.equal(stripVapourSynthFilter(vf2), "format=yuv420p");

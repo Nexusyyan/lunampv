@@ -398,6 +398,8 @@ export class DanmakuCanvasRenderer {
     this.width = 0;
     this.height = 0;
     this.dpr = 1;
+    this.wasEmpty = true;
+    this.lastDirtyBottom = 0;
     this.nowFn = typeof options.now === "function" ? options.now : () => performance.now();
 
     if (this.ctx2d) {
@@ -412,7 +414,7 @@ export class DanmakuCanvasRenderer {
     if (!this.canvas || !this.ctx2d) return;
     const safeW = Math.max(0, Math.floor(cssWidth));
     const safeH = Math.max(0, Math.floor(cssHeight));
-    const safeDpr = Math.max(1, Math.min(3, Number(dpr) || 1));
+    const safeDpr = Math.max(1, Math.min(2, Number(dpr) || 1));
     if (safeW === this.width && safeH === this.height && safeDpr === this.dpr) return;
     this.width = safeW;
     this.height = safeH;
@@ -421,7 +423,10 @@ export class DanmakuCanvasRenderer {
     this.canvas.height = Math.floor(safeH * safeDpr);
     this.canvas.style.width = `${safeW}px`;
     this.canvas.style.height = `${safeH}px`;
+    this.canvas.style.willChange = "transform";
     this.ctx2d.setTransform(safeDpr, 0, 0, safeDpr, 0, 0);
+    this.wasEmpty = true;
+    this.lastDirtyBottom = 0;
     if (this.paused || this.buffering) {
       this.renderOnce(this.mediaTime);
     }
@@ -604,7 +609,11 @@ export class DanmakuCanvasRenderer {
 
   clearCanvas() {
     if (!this.ctx2d) return;
-    this.ctx2d.clearRect(0, 0, this.width, this.height);
+    if (this.wasEmpty) return;
+    const clearH = this.lastDirtyBottom > 0 ? Math.min(this.height, this.lastDirtyBottom) : this.height;
+    this.ctx2d.clearRect(0, 0, this.width, clearH);
+    this.wasEmpty = true;
+    this.lastDirtyBottom = 0;
   }
 
   _getOrBuildSprite(comment, fontSize) {
@@ -660,15 +669,28 @@ export class DanmakuCanvasRenderer {
 
   renderOnce(mediaTime) {
     if (!this.ctx2d || this.width <= 0 || this.height <= 0) return;
-    this.ctx2d.clearRect(0, 0, this.width, this.height);
-    if (!this.engine.config.enabled) return;
+    if (!this.engine.config.enabled) {
+      this.clearCanvas();
+      return;
+    }
 
     const comments = this.engine.step(mediaTime, this.width, this.height, this.playbackRate);
-    if (comments.length === 0) return;
+    if (comments.length === 0) {
+      this.clearCanvas();
+      return;
+    }
+
+    // Clear only the previous dirty vertical span rather than dirtying the whole Retina backing store.
+    if (!this.wasEmpty) {
+      const clearH =
+        this.lastDirtyBottom > 0 ? Math.min(this.height, this.lastDirtyBottom) : this.height;
+      this.ctx2d.clearRect(0, 0, this.width, clearH);
+    }
 
     const opacity = Math.max(0.1, Math.min(1.0, Number(this.engine.config.opacity) || 0.88));
     const fontSize = Math.max(12, Math.min(48, Number(this.engine.config.fontSize) || 22));
     const dpr = this.dpr || 1;
+    let maxBottom = 0;
 
     this.ctx2d.save();
     this.ctx2d.globalAlpha = opacity;
@@ -682,6 +704,8 @@ export class DanmakuCanvasRenderer {
         const drawX = Math.round((c.x - sprite.padX) * dpr) / dpr;
         const drawY = Math.round((c.y - sprite.baselineY) * dpr) / dpr;
         this.ctx2d.drawImage(sprite.canvas, drawX, drawY, sprite.cssW, sprite.cssH);
+        const bottom = Math.ceil(drawY + sprite.cssH + 2);
+        if (bottom > maxBottom) maxBottom = bottom;
       } else {
         if (!fallbackConfigured) {
           this.ctx2d.font = `600 ${fontSize}px ${DANMAKU_FONT_FAMILY}`;
@@ -696,9 +720,13 @@ export class DanmakuCanvasRenderer {
         this.ctx2d.strokeText(c.text, rx, ry);
         this.ctx2d.fillStyle = c.color;
         this.ctx2d.fillText(c.text, rx, ry);
+        const bottom = Math.ceil(ry + fontSize * 0.5 + 4);
+        if (bottom > maxBottom) maxBottom = bottom;
       }
     }
     this.ctx2d.restore();
+    this.wasEmpty = false;
+    this.lastDirtyBottom = Math.min(this.height, maxBottom);
   }
 
   destroy() {

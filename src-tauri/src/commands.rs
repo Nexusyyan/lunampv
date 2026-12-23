@@ -6,8 +6,8 @@ use crate::tray::{self, TrayStateStore, TraySyncState};
 use crate::AppState;
 use lunampv_core::{AppSettings, HistoryEntry, PlaylistState, SettingsPatch};
 use lunampv_mpv::{
-    BenchmarkReport, ChapterInfo, MpvInitConfig, MpvInitInfo, MpvTelemetry, TrackInfo,
-    format_shader_list,
+    BenchmarkReport, ChapterInfo, MpvInitConfig, MpvInitInfo, MpvMediaStats, MpvTelemetry,
+    TrackInfo, format_shader_list,
 };
 use lunampv_plugin::{
     HttpFetchRequest, HttpFetchResponse, HttpShareInfo, LocalFileEntry, PluginCapability,
@@ -261,6 +261,14 @@ pub async fn mpv_get_property(name: String, app: AppHandle) -> Result<Value, Str
 pub async fn mpv_get_telemetry(app: AppHandle) -> Result<MpvTelemetry, String> {
     // Non-blocking snapshot cache read -- never waits on mpv worker thread.
     Ok(app.state::<AppState>().mpv.telemetry())
+}
+
+#[tauri::command]
+pub async fn mpv_get_media_stats(app: AppHandle) -> Result<MpvMediaStats, String> {
+    let mpv = Arc::clone(&app.state::<AppState>().mpv);
+    tauri::async_runtime::spawn_blocking(move || mpv.get_media_stats().map_err(|e| e.to_string()))
+        .await
+        .map_err(|e| format!("mpv_get_media_stats join error: {e}"))?
 }
 
 #[tauri::command]

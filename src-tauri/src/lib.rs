@@ -747,6 +747,7 @@ pub fn run() {
             commands::mpv_set_property,
             commands::mpv_get_property,
             commands::mpv_get_telemetry,
+            commands::mpv_get_media_stats,
             commands::mpv_get_tracks,
             commands::mpv_get_chapters,
             commands::mpv_add_subtitle,

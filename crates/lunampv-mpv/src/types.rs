@@ -219,6 +219,48 @@ impl Default for MpvTelemetry {
     }
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct MpvMediaStats {
+    pub file_format: String,
+    pub file_size: i64,
+    pub video_codec: String,
+    pub video_format: String,
+    pub video_pixel_format: String,
+    pub video_width: i64,
+    pub video_height: i64,
+    pub osd_width: i64,
+    pub osd_height: i64,
+    pub container_fps: f64,
+    pub estimated_vf_fps: f64,
+    pub display_fps: f64,
+    pub video_bitrate: f64,
+    pub colormatrix: String,
+    pub primaries: String,
+    pub gamma: String,
+    pub sig_peak: f64,
+    pub audio_codec: String,
+    pub audio_channels: i64,
+    pub audio_sample_rate: i64,
+    pub audio_format: String,
+    pub audio_bitrate: f64,
+    pub current_vo: String,
+    pub gpu_api: String,
+    pub gpu_context: String,
+    pub hwdec_current: String,
+    pub video_sync: String,
+    pub avsync: f64,
+    pub vo_drop: i64,
+    pub dec_drop: i64,
+    pub vo_delayed: i64,
+    pub mistimed_frames: i64,
+    pub cache_duration: f64,
+    pub cache_fw_bytes: i64,
+    pub cache_buffering_state: i64,
+    pub paused_for_cache: bool,
+    pub glsl_shaders: String,
+    pub vf: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TrackInfo {
     pub id: i64,

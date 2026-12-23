@@ -6,7 +6,7 @@ use crate::ffi::{
 };
 use crate::types::{
     BenchmarkAccumulator, BenchmarkReport, ChapterInfo, MpvError, MpvInitConfig, MpvInitInfo,
-    MpvTelemetry, Result, TrackInfo, format_extra_http_headers, parse_chapter_list,
+    MpvMediaStats, MpvTelemetry, Result, TrackInfo, format_extra_http_headers, parse_chapter_list,
     parse_custom_option, parse_track_list, validate_screenshot_mode,
 };
 use chrono::Local;
@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-const SNAPSHOT_REFRESH_INTERVAL: Duration = Duration::from_millis(100);
+const SNAPSHOT_REFRESH_INTERVAL: Duration = Duration::from_millis(250);
 const BENCHMARK_SAMPLE_INTERVAL: Duration = Duration::from_millis(200);
 
 enum WorkerMsg {
@@ -57,6 +57,9 @@ enum WorkerMsg {
     },
     GetTelemetryLive {
         reply: Sender<MpvTelemetry>,
+    },
+    GetMediaStats {
+        reply: Sender<MpvMediaStats>,
     },
     GetTracks {
         reply: Sender<Result<Vec<TrackInfo>>>,
@@ -161,6 +164,12 @@ impl MpvInstance {
         // (avoids HTTP/2 framing stalls and dual-stream DASH timeouts on edge CDNs).
         inst.set_option_best_effort("curl-enabled", "no");
         inst.set_option_best_effort("network-timeout", "20");
+        // Generous demuxer cache & readahead prevents 4K DASH/HTTPS micro-stalls and frame drops.
+        inst.set_option_best_effort("cache", "yes");
+        inst.set_option_best_effort("demuxer-max-bytes", "256MiB");
+        inst.set_option_best_effort("demuxer-max-back-bytes", "64MiB");
+        inst.set_option_best_effort("demuxer-readahead-secs", "60");
+        inst.set_option_best_effort("demuxer-donate-buffer", "yes");
         inst.set_option("keep-open", "yes")?;
         inst.set_option("idle", "yes")?;
 
@@ -622,6 +631,49 @@ impl MpvInstance {
         }
     }
 
+    fn media_stats(&self) -> MpvMediaStats {
+        MpvMediaStats {
+            file_format: self.get_string("file-format"),
+            file_size: self.get_i64("file-size"),
+            video_codec: self.get_string("video-codec"),
+            video_format: self.get_string("video-format"),
+            video_pixel_format: self.get_string("video-params/pixelformat"),
+            video_width: self.get_i64("video-params/w"),
+            video_height: self.get_i64("video-params/h"),
+            osd_width: self.get_i64("osd-width"),
+            osd_height: self.get_i64("osd-height"),
+            container_fps: self.get_f64_or("container-fps", 0.0),
+            estimated_vf_fps: self.get_f64_or("estimated-vf-fps", 0.0),
+            display_fps: self.get_f64_or("display-fps", 0.0),
+            video_bitrate: self.get_f64_or("video-bitrate", 0.0),
+            colormatrix: self.get_string("video-params/colormatrix"),
+            primaries: self.get_string("video-params/primaries"),
+            gamma: self.get_string("video-params/gamma"),
+            sig_peak: self.get_f64_or("video-params/sig-peak", 0.0),
+            audio_codec: self.get_string("audio-codec"),
+            audio_channels: self.get_i64("audio-params/channel-count"),
+            audio_sample_rate: self.get_i64("audio-params/samplerate"),
+            audio_format: self.get_string("audio-params/format"),
+            audio_bitrate: self.get_f64_or("audio-bitrate", 0.0),
+            current_vo: self.get_string("current-vo"),
+            gpu_api: self.get_string("gpu-api"),
+            gpu_context: self.get_string("current-gpu-context"),
+            hwdec_current: self.get_string("hwdec-current"),
+            video_sync: self.get_string("video-sync"),
+            avsync: self.get_f64_or("avsync", 0.0),
+            vo_drop: self.get_i64("frame-drop-count"),
+            dec_drop: self.get_i64("decoder-frame-drop-count"),
+            vo_delayed: self.get_i64("vo-delayed-frame-count"),
+            mistimed_frames: self.get_i64("mistimed-frame-count"),
+            cache_duration: self.get_f64_or("demuxer-cache-duration", 0.0),
+            cache_fw_bytes: self.get_i64("demuxer-cache-state/fw-bytes"),
+            cache_buffering_state: self.get_i64("cache-buffering-state"),
+            paused_for_cache: self.get_bool("paused-for-cache"),
+            glsl_shaders: self.get_string("glsl-shaders"),
+            vf: self.get_string("vf"),
+        }
+    }
+
     fn drain_events(&self, timeout_secs: f64) {
         unsafe {
             let ev = (self.api.wait_event)(self.handle, timeout_secs);
@@ -826,6 +878,14 @@ impl MpvController {
         let ch = self.channel()?;
         let (reply, rx) = mpsc::channel();
         ch.send_and_wake(WorkerMsg::GetTelemetryLive { reply })?;
+        rx.recv().map_err(|_| MpvError::WorkerClosed)
+    }
+
+    /// Query extended on-demand playback & codec statistics for the Shift+I HUD overlay.
+    pub fn get_media_stats(&self) -> Result<MpvMediaStats> {
+        let ch = self.channel()?;
+        let (reply, rx) = mpsc::channel();
+        ch.send_and_wake(WorkerMsg::GetMediaStats { reply })?;
         rx.recv().map_err(|_| MpvError::WorkerClosed)
     }
 
@@ -1094,6 +1154,9 @@ fn worker_loop(
                     update_snapshot(&snapshot, &active_gen, worker_gen, current.clone());
                     last_snapshot_at = Instant::now();
                     let _ = reply.send(current);
+                }
+                WorkerMsg::GetMediaStats { reply } => {
+                    let _ = reply.send(inst.media_stats());
                 }
                 WorkerMsg::GetTracks { reply } => {
                     let res = inst

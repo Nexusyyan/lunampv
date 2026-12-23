@@ -1144,6 +1144,14 @@ export function activate(ctx) {
 
       const nextVf = buildVapourSynthVf(modeId, scriptPath, currentVf);
       if (ctx.mpv && ctx.mpv.setProperty) {
+        // Align with 0-drop VapourSynth pipeline: lock audio sync and disable built-in interpolation
+        // so display-resample never fights MVTools frame pacing.
+        try {
+          await ctx.mpv.setProperty("video-sync", "audio");
+          await ctx.mpv.setProperty("interpolation", false);
+        } catch {
+          // Best-effort sync hygiene on runtimes where properties may be read-only.
+        }
         await ctx.mpv.setProperty("vf", nextVf);
       }
       state.vsMode = modeId;

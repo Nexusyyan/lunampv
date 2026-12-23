@@ -483,7 +483,7 @@ export function buildVapourSynthVf(mode, scriptPath, currentVf = "", options = {
   const concurrentFrames =
     typeof options.concurrentFrames === "number" && options.concurrentFrames >= 1
       ? Math.round(options.concurrentFrames)
-      : 4;
+      : 8;
   const escaped = escapeMpvFilterPath(scriptPath);
   const vsFilter = `vapoursynth=file=${escaped}:buffered-frames=${bufferedFrames}:concurrent-frames=${concurrentFrames}`;
   return cleaned.length > 0 ? `${cleaned},${vsFilter}` : vsFilter;
