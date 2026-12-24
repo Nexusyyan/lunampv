@@ -13,6 +13,7 @@ use std::future::Future;
 use std::io;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use thiserror::Error;
@@ -48,6 +49,9 @@ pub const DEFAULT_RATE_LIMIT_PER_SEC: f64 = 20.0;
 
 /// Bounded per-client outbound channel capacity.
 const OUTBOUND_QUEUE_CAPACITY: usize = 64;
+
+/// Maximum time allowed for the WebSocket upgrade handshake after HTTP header inspection.
+const WS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Errors returned while configuring or starting the relay server.
 #[derive(Debug, Error)]
@@ -286,11 +290,19 @@ async fn handle_ws_connection(
     ws_config.max_message_size = Some(MAX_MESSAGE_BYTES);
     ws_config.max_frame_size = Some(MAX_MESSAGE_BYTES);
 
-    let ws_stream = match tokio_tungstenite::accept_async_with_config(stream, Some(ws_config)).await
+    let ws_stream = match tokio::time::timeout(
+        WS_HANDSHAKE_TIMEOUT,
+        tokio_tungstenite::accept_async_with_config(stream, Some(ws_config)),
+    )
+    .await
     {
-        Ok(ws) => ws,
-        Err(err) => {
+        Ok(Ok(ws)) => ws,
+        Ok(Err(err)) => {
             debug!(peer = %peer_addr, error = %err, "WebSocket handshake failed");
+            return;
+        }
+        Err(_) => {
+            debug!(peer = %peer_addr, "WebSocket handshake timed out");
             return;
         }
     };

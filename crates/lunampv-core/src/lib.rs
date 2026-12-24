@@ -164,13 +164,41 @@ mod tests {
         assert_eq!(settings.auto_hide_ms, DEFAULT_AUTO_HIDE_MS);
         assert!(settings.watch_later_enabled);
 
-        // Corrupt JSON gracefully falls back to clean defaults.
+        // Corrupt JSON backs up original bytes to `.corrupt.<ts>` before falling back to defaults.
         let dir2 = temp_store_dir("corrupt");
         fs::write(dir2.join("settings.json"), "{not valid json").expect("write corrupt");
+        fs::write(dir2.join("history.json"), "broken history").expect("write corrupt history");
         let store2 = CoreStore::open(&dir2).expect("open corrupt fallback");
         assert_eq!(
             store2.settings().expect("read fallback"),
             AppSettings::default()
+        );
+        assert_eq!(store2.corrupt_backups().len(), 2);
+        let settings_backup = store2
+            .corrupt_backups()
+            .iter()
+            .find(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("settings.json.corrupt."))
+            })
+            .expect("settings corrupt backup exists");
+        assert_eq!(
+            fs::read_to_string(settings_backup).expect("read backup"),
+            "{not valid json"
+        );
+        let history_backup = store2
+            .corrupt_backups()
+            .iter()
+            .find(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("history.json.corrupt."))
+            })
+            .expect("history corrupt backup exists");
+        assert_eq!(
+            fs::read_to_string(history_backup).expect("read history backup"),
+            "broken history"
         );
 
         let _ = fs::remove_dir_all(&dir);

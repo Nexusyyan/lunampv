@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
@@ -12,6 +13,7 @@ use uuid::Uuid;
 use crate::error::{PluginError, PluginResult};
 
 const MAX_OUTBOUND_QUEUE: usize = 256;
+pub const DEFAULT_WS_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Event emitted by `WsManager` when a plugin WebSocket receives a message or closes.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -42,6 +44,7 @@ type ConnKey = (String, String);
 pub struct WsManager {
     connections: Arc<Mutex<HashMap<ConnKey, ManagedConn>>>,
     event_sink: Arc<dyn Fn(WsEvent) + Send + Sync>,
+    connect_timeout: Duration,
 }
 
 impl WsManager {
@@ -50,7 +53,14 @@ impl WsManager {
         Self {
             connections: Arc::new(Mutex::new(HashMap::new())),
             event_sink,
+            connect_timeout: DEFAULT_WS_CONNECT_TIMEOUT,
         }
+    }
+
+    /// Configures a custom connect/handshake timeout (useful for tests or custom profiles).
+    pub fn with_connect_timeout(mut self, timeout: Duration) -> Self {
+        self.connect_timeout = timeout;
+        self
     }
 
     /// Creates a `WsManager` paired with an unbounded Tokio receiver for `WsEvent`s.
@@ -90,9 +100,18 @@ impl WsManager {
         // Close any previous connection with the same (plugin_id, conn_id).
         let _ = self.close(plugin_id, &effective_conn_id).await;
 
-        let (ws_stream, _resp) = tokio_tungstenite::connect_async(parsed.as_str())
-            .await
-            .map_err(|e| PluginError::WebSocket(format!("websocket connect failed: {e}")))?;
+        let (ws_stream, _resp) = tokio::time::timeout(
+            self.connect_timeout,
+            tokio_tungstenite::connect_async(parsed.as_str()),
+        )
+        .await
+        .map_err(|_| {
+            PluginError::WebSocket(format!(
+                "websocket connect/handshake timed out after {}ms",
+                self.connect_timeout.as_millis()
+            ))
+        })?
+        .map_err(|e| PluginError::WebSocket(format!("websocket connect failed: {e}")))?;
 
         let (mut write_half, mut read_half) = ws_stream.split();
         let (outbound_tx, mut outbound_rx) = mpsc::channel::<Message>(MAX_OUTBOUND_QUEUE);
@@ -319,5 +338,31 @@ mod tests {
         }
 
         assert!(mgr.close("watch-together", "room-1").await.expect("close"));
+    }
+
+    #[tokio::test]
+    async fn connect_times_out_when_handshake_stalls() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+
+        // Accept TCP socket and hold it open without ever answering the WebSocket upgrade.
+        let server_task = tokio::spawn(async move {
+            if let Ok((_sock, _)) = listener.accept().await {
+                tokio::time::sleep(Duration::from_secs(10)).await;
+            }
+        });
+
+        let (mgr, _rx) = WsManager::with_channel();
+        let mgr = mgr.with_connect_timeout(Duration::from_millis(200));
+        let url = format!("ws://127.0.0.1:{port}/ws");
+        let err = mgr
+            .connect("watch-together", "stall-1", &url)
+            .await
+            .expect_err("stalled handshake must time out");
+        assert!(
+            err.to_string().contains("timed out"),
+            "expected timeout error, got: {err}"
+        );
+        server_task.abort();
     }
 }

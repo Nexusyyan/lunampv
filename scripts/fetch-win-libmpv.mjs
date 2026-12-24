@@ -101,6 +101,9 @@ function verifyPeHeader(filePath) {
   }
 }
 
+const API_TIMEOUT_MS = 30_000;
+const DOWNLOAD_TIMEOUT_MS = 180_000;
+
 async function fetchRelease(tag) {
   const apiUrl =
     tag === "latest"
@@ -115,7 +118,7 @@ async function fetchRelease(tag) {
     headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
   }
 
-  const res = await fetch(apiUrl, { headers });
+  const res = await fetch(apiUrl, { headers, signal: AbortSignal.timeout(API_TIMEOUT_MS) });
   if (!res.ok) {
     throw new Error(`GitHub API request failed (${res.status}) for ${apiUrl}`);
   }
@@ -135,6 +138,7 @@ async function downloadFile(url, destPath) {
   const res = await fetch(url, {
     headers: { "User-Agent": "LunaMPV-fetch-win-libmpv/0.1" },
     redirect: "follow",
+    signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
   });
   if (!res.ok || !res.body) {
     throw new Error(`Download failed (${res.status}) for ${url}`);

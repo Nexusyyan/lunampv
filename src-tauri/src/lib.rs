@@ -572,7 +572,13 @@ pub fn run() {
                 CoreStore::open_default()
                     .map_err(|e| format!("failed to open LunaMPV CoreStore: {e}"))?,
             );
-            let settings = store.settings().unwrap_or_default();
+            let settings = match store.settings() {
+                Ok(s) => s,
+                Err(err) => {
+                    tracing::warn!(error = %err, "failed reading initial settings; falling back to defaults");
+                    AppSettings::default()
+                }
+            };
             let requested_overlay = cli
                 .overlay_mode_override
                 .clone()

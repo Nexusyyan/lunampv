@@ -1,8 +1,14 @@
 import { EMPTY_TELEMETRY, ipc } from "./ipc";
 import { translateKey } from "./i18n";
+import {
+  ISOLATED_GLOBALS_REGISTRY_SYMBOL,
+  SandboxedPluginHost,
+  createIsolatedGlobalProxy,
+} from "./plugin-sandbox";
 import type {
   Locale,
   MpvTelemetry,
+  PluginCapability,
   PluginRecord,
   PluginSlotType,
   PluginWsClosedEvent,
@@ -38,6 +44,8 @@ export interface PluginRuntimeHostCallbacks {
 interface LoadedPluginHandle {
   record: PluginRecord;
   cleanup: (() => void) | null;
+  sandbox: SandboxedPluginHost | null;
+  isolatedProxyKey: string | null;
   blobUrls: string[];
   slotIds: Set<string>;
   wsConnections: Set<string>;
@@ -82,10 +90,30 @@ function isNodeTestEnvironment(): boolean {
   );
 }
 
+let isolatedProxySeq = 0;
+
+function getIsolatedGlobalsRegistry(): Map<string, Record<string, unknown>> {
+  const hostGlobal = globalThis as Record<PropertyKey, unknown>;
+  let map = hostGlobal[ISOLATED_GLOBALS_REGISTRY_SYMBOL] as
+    | Map<string, Record<string, unknown>>
+    | undefined;
+  if (!map) {
+    map = new Map<string, Record<string, unknown>>();
+    Object.defineProperty(hostGlobal, ISOLATED_GLOBALS_REGISTRY_SYMBOL, {
+      value: map,
+      writable: false,
+      enumerable: false,
+      configurable: false,
+    });
+  }
+  return map;
+}
+
 export async function importPluginModuleGraph(
   moduleSources: Record<string, string>,
-  entry: string
-): Promise<{ exports: PluginModuleExports; blobUrls: string[] }> {
+  entry: string,
+  options?: { isolateGlobals?: boolean }
+): Promise<{ exports: PluginModuleExports; blobUrls: string[]; isolatedProxyKey: string | null }> {
   const normalizedSources: Record<string, string> = {};
   for (const [key, val] of Object.entries(moduleSources)) {
     normalizedSources[key.replace(/\\/g, "/").replace(/^\.\//, "")] = val;
@@ -105,6 +133,29 @@ export async function importPluginModuleGraph(
   const visiting = new Set<string>();
   const blobUrls: string[] = [];
 
+  let isolatedProxyKey: string | null = null;
+  let isolationPreamble = "";
+  if (options?.isolateGlobals) {
+    isolatedProxySeq += 1;
+    isolatedProxyKey = `iso-${isolatedProxySeq}-${Math.random().toString(16).slice(2)}`;
+    getIsolatedGlobalsRegistry().set(isolatedProxyKey, createIsolatedGlobalProxy());
+    const helperCode = `export const __luna_g = globalThis[Symbol.for("lunampv.plugin.isolatedGlobals")].get(${JSON.stringify(
+      isolatedProxyKey
+    )});`;
+    let helperUrl: string;
+    if (useBlob) {
+      helperUrl = URL.createObjectURL(
+        new Blob([helperCode], { type: "text/javascript;charset=utf-8" })
+      );
+      blobUrls.push(helperUrl);
+    } else {
+      helperUrl = `data:text/javascript;base64,${encodeBase64Utf8(helperCode)}`;
+    }
+    isolationPreamble =
+      `import { __luna_g as __luna_iso_g } from ${JSON.stringify(helperUrl)};\n` +
+      `const window = __luna_iso_g, globalThis = __luna_iso_g, self = __luna_iso_g, top = __luna_iso_g, parent = __luna_iso_g, frames = __luna_iso_g, Function = __luna_iso_g.Function;\n`;
+  }
+
   const buildModuleUrl = (relPath: string): string => {
     const cached = resolvedUrlCache.get(relPath);
     if (cached) return cached;
@@ -116,7 +167,7 @@ export async function importPluginModuleGraph(
       throw new Error(`Missing plugin module "${relPath}"`);
     }
     visiting.add(relPath);
-    const rewritten = raw.replace(
+    const rewrittenBody = raw.replace(
       RELATIVE_SPECIFIER_RE,
       (full, prefix: string, quote: string, spec: string) => {
         const target = resolveRelativeModulePath(relPath, spec);
@@ -128,6 +179,7 @@ export async function importPluginModuleGraph(
       }
     );
     visiting.delete(relPath);
+    const rewritten = isolationPreamble ? `${isolationPreamble}${rewrittenBody}` : rewrittenBody;
 
     let url: string;
     if (useBlob) {
@@ -143,7 +195,7 @@ export async function importPluginModuleGraph(
 
   const entryUrl = buildModuleUrl(entryKey);
   const mod = (await import(/* @vite-ignore */ entryUrl)) as PluginModuleExports;
-  return { exports: mod, blobUrls };
+  return { exports: mod, blobUrls, isolatedProxyKey };
 }
 
 export class PluginRuntime {
@@ -202,6 +254,9 @@ export class PluginRuntime {
         // Isolate plugin locale callback failures
       }
     }
+    for (const handle of this.loaded.values()) {
+      handle.sandbox?.notifyLocale(next);
+    }
     this.notifyState();
   }
 
@@ -215,6 +270,9 @@ export class PluginRuntime {
         // Isolate plugin theme callback failures
       }
     }
+    for (const handle of this.loaded.values()) {
+      handle.sandbox?.notifyTheme(next);
+    }
     this.notifyState();
   }
 
@@ -226,6 +284,9 @@ export class PluginRuntime {
       } catch {
         // Isolate plugin telemetry listener failures
       }
+    }
+    for (const handle of this.loaded.values()) {
+      handle.sandbox?.notifyTelemetry(next);
     }
   }
 
@@ -378,23 +439,63 @@ export class PluginRuntime {
     );
 
     let blobUrls: string[] = [];
+    let sandbox: SandboxedPluginHost | null = null;
+    let isolatedProxyKey: string | null = null;
+    const useIframeSandbox =
+      !record.builtin &&
+      !isNodeTestEnvironment() &&
+      typeof document !== "undefined" &&
+      typeof window !== "undefined";
+
     try {
-      const loadedMod = await importPluginModuleGraph(sources, record.entry || "index.js");
-      blobUrls = loadedMod.blobUrls;
-      const activateFn = loadedMod.exports.activate ?? loadedMod.exports.default;
-      if (typeof activateFn !== "function") {
-        throw new Error(`Plugin "${record.id}" must export an activate(ctx) function`);
+      if (useIframeSandbox) {
+        sandbox = new SandboxedPluginHost({
+          record,
+          ctx,
+          initialLocale: this.locale,
+          initialTheme: this.theme,
+          initialTelemetry: this.telemetry,
+        });
+        await sandbox.start();
+        this.loaded.set(record.id, {
+          record,
+          cleanup: null,
+          sandbox,
+          isolatedProxyKey: null,
+          blobUrls: [],
+          slotIds,
+          wsConnections,
+          urlResolvers: pluginUrlResolvers,
+        });
+      } else {
+        const loadedMod = await importPluginModuleGraph(sources, record.entry || "index.js", {
+          isolateGlobals: !record.builtin,
+        });
+        blobUrls = loadedMod.blobUrls;
+        isolatedProxyKey = loadedMod.isolatedProxyKey;
+        const activateFn = loadedMod.exports.activate ?? loadedMod.exports.default;
+        if (typeof activateFn !== "function") {
+          throw new Error(`Plugin "${record.id}" must export an activate(ctx) function`);
+        }
+        const maybeCleanup = await activateFn(ctx);
+        this.loaded.set(record.id, {
+          record,
+          cleanup: typeof maybeCleanup === "function" ? maybeCleanup : null,
+          sandbox: null,
+          isolatedProxyKey,
+          blobUrls,
+          slotIds,
+          wsConnections,
+          urlResolvers: pluginUrlResolvers,
+        });
       }
-      const maybeCleanup = await activateFn(ctx);
-      this.loaded.set(record.id, {
-        record,
-        cleanup: typeof maybeCleanup === "function" ? maybeCleanup : null,
-        blobUrls,
-        slotIds,
-        wsConnections,
-        urlResolvers: pluginUrlResolvers,
-      });
     } catch (err) {
+      if (sandbox) {
+        sandbox.dispose();
+      }
+      if (isolatedProxyKey) {
+        getIsolatedGlobalsRegistry().delete(isolatedProxyKey);
+      }
       // Cleanup partial registrations if activation threw
       for (const id of slotIds) {
         this.slots.delete(id);
@@ -419,6 +520,16 @@ export class PluginRuntime {
   public unloadPlugin(pluginId: string): void {
     const handle = this.loaded.get(pluginId);
     if (!handle) return;
+    if (handle.sandbox) {
+      try {
+        handle.sandbox.dispose();
+      } catch {
+        // Isolate sandbox teardown errors
+      }
+    }
+    if (handle.isolatedProxyKey) {
+      getIsolatedGlobalsRegistry().delete(handle.isolatedProxyKey);
+    }
     if (handle.cleanup) {
       try {
         handle.cleanup();
@@ -469,22 +580,47 @@ export class PluginRuntime {
   ): LunaPluginContext {
     const pluginId = record.id;
     const runtime = this;
+    const grantedCaps = new Set<PluginCapability>(record.granted_capabilities);
+    const requireCapability = (cap: PluginCapability): void => {
+      if (!grantedCaps.has(cap)) {
+        throw new Error(
+          `Permission denied: plugin "${pluginId}" is missing capability "${cap}"`
+        );
+      }
+    };
 
     const mpvApi = Object.freeze({
-      getTelemetry: () => ipc.mpvGetTelemetry(),
-      getCachedTelemetry: () => ({
-        ...runtime.telemetry,
-      }),
+      getTelemetry: async () => {
+        requireCapability("mpv");
+        return ipc.mpvGetTelemetry();
+      },
+      getCachedTelemetry: () => {
+        requireCapability("mpv");
+        return {
+          ...runtime.telemetry,
+        };
+      },
       subscribeTelemetry: (cb: (telemetry: MpvTelemetry) => void) => {
+        requireCapability("mpv");
         runtime.telemetryListeners.add(cb);
         return () => {
           runtime.telemetryListeners.delete(cb);
         };
       },
-      command: (args: string[]) => ipc.mpvCommand(args),
-      setProperty: (name: string, value: unknown) => ipc.mpvSetProperty(name, value),
-      getProperty: <T = unknown>(name: string) => ipc.mpvGetProperty<T>(name),
+      command: async (args: string[]) => {
+        requireCapability("mpv");
+        return ipc.mpvCommand(args);
+      },
+      setProperty: async (name: string, value: unknown) => {
+        requireCapability("mpv");
+        return ipc.mpvSetProperty(name, value);
+      },
+      getProperty: async <T = unknown>(name: string) => {
+        requireCapability("mpv");
+        return ipc.mpvGetProperty<T>(name);
+      },
       openFile: async (path: string, startTime?: number) => {
+        requireCapability("mpv");
         await ipc.mpvOpenFile(path, startTime);
         runtime.callbacks.onMediaOpened?.({ streamPath: path });
       },
@@ -495,6 +631,7 @@ export class PluginRuntime {
         title?: string,
         options?: string | PluginUrlOpenOptions
       ) => {
+        requireCapability("mpv");
         const parsedOpts: PluginUrlOpenOptions =
           typeof options === "string" ? { sourceUrl: options } : options ?? {};
         await ipc.mpvOpenUrl(url, headers, audioUrl, title, parsedOpts.startTime ?? null);
@@ -505,6 +642,7 @@ export class PluginRuntime {
         });
       },
       openMedia: async (url: string, options?: { startTime?: number; title?: string }) => {
+        requireCapability("mpv");
         if (runtime.callbacks.onOpenMedia) {
           await runtime.callbacks.onOpenMedia(url, options);
           return;
@@ -519,6 +657,7 @@ export class PluginRuntime {
         });
       },
       getCanonicalSourceUrl: () => {
+        requireCapability("mpv");
         if (runtime.callbacks.getCanonicalSourceUrl) {
           return runtime.callbacks.getCanonicalSourceUrl();
         }
@@ -526,6 +665,7 @@ export class PluginRuntime {
         return /^https?:\/\//i.test(currentPath) ? currentPath : null;
       },
       registerUrlResolver: (handler: PluginUrlResolverHandler) => {
+        requireCapability("mpv");
         runtime.urlResolvers.add(handler);
         pluginUrlResolvers.add(handler);
         return () => {
@@ -533,33 +673,59 @@ export class PluginRuntime {
           pluginUrlResolvers.delete(handler);
         };
       },
-      runBenchmark: (durationSecs = 15) => ipc.mpvRunBenchmark(durationSecs),
+      runBenchmark: async (durationSecs = 15) => {
+        requireCapability("mpv");
+        return ipc.mpvRunBenchmark(durationSecs);
+      },
     });
 
     const storageApi = Object.freeze({
-      get: <T = unknown>(key: string) => ipc.pluginStorageGet<T>(pluginId, key),
-      set: (key: string, value: unknown) => ipc.pluginStorageSet(pluginId, key, value),
+      get: async <T = unknown>(key: string) => {
+        requireCapability("storage");
+        return ipc.pluginStorageGet<T>(pluginId, key);
+      },
+      set: async (key: string, value: unknown) => {
+        requireCapability("storage");
+        return ipc.pluginStorageSet(pluginId, key, value);
+      },
     });
 
     const keychainApi = Object.freeze({
-      get: (account: string) => ipc.pluginKeychainGet(pluginId, account),
-      set: (account: string, secret: string) => ipc.pluginKeychainSet(pluginId, account, secret),
-      delete: (account: string) => ipc.pluginKeychainDelete(pluginId, account),
+      get: async (account: string) => {
+        requireCapability("keychain");
+        return ipc.pluginKeychainGet(pluginId, account);
+      },
+      set: async (account: string, secret: string) => {
+        requireCapability("keychain");
+        return ipc.pluginKeychainSet(pluginId, account, secret);
+      },
+      delete: async (account: string) => {
+        requireCapability("keychain");
+        return ipc.pluginKeychainDelete(pluginId, account);
+      },
     });
 
     const subprocessApi = Object.freeze({
-      run: (program: string, args: string[], timeoutMs?: number) =>
-        ipc.pluginSubprocessRun(pluginId, program, args, timeoutMs),
+      run: async (program: string, args: string[], timeoutMs?: number) => {
+        requireCapability("subprocess");
+        return ipc.pluginSubprocessRun(pluginId, program, args, timeoutMs);
+      },
     });
 
     const httpShareApi = Object.freeze({
-      start: (filePath: string, bindAddr?: string) =>
-        ipc.pluginHttpShareStart(pluginId, filePath, bindAddr),
-      stop: (shareId: string) => ipc.pluginHttpShareStop(pluginId, shareId),
+      start: async (filePath: string, bindAddr?: string) => {
+        requireCapability("http-range-share");
+        return ipc.pluginHttpShareStart(pluginId, filePath, bindAddr);
+      },
+      stop: async (shareId: string) => {
+        requireCapability("http-range-share");
+        return ipc.pluginHttpShareStop(pluginId, shareId);
+      },
     });
 
     const wsApi = Object.freeze({
       connect: async (urlOrConnId: string, maybeUrl?: string): Promise<string> => {
+        requireCapability("ws");
         let connId: string;
         let url: string;
         if (typeof maybeUrl === "string") {
@@ -574,8 +740,12 @@ export class PluginRuntime {
         await ipc.pluginWsConnect(pluginId, connId, url);
         return connId;
       },
-      send: (connId: string, payload: string) => ipc.pluginWsSend(pluginId, connId, payload),
+      send: async (connId: string, payload: string) => {
+        requireCapability("ws");
+        return ipc.pluginWsSend(pluginId, connId, payload);
+      },
       close: async (connId: string) => {
+        requireCapability("ws");
         wsConnections.delete(connId);
         const key = `${pluginId}:${connId}`;
         runtime.wsMessageHandlers.delete(key);
@@ -583,6 +753,7 @@ export class PluginRuntime {
         await ipc.pluginWsClose(pluginId, connId);
       },
       onMessage: (connId: string, cb: (payload: string) => void) => {
+        requireCapability("ws");
         const key = `${pluginId}:${connId}`;
         const set = runtime.wsMessageHandlers.get(key) ?? new Set();
         set.add(cb);
@@ -593,6 +764,7 @@ export class PluginRuntime {
         };
       },
       onClose: (connId: string, cb: (reason: string) => void) => {
+        requireCapability("ws");
         const key = `${pluginId}:${connId}`;
         const set = runtime.wsCloseHandlers.get(key) ?? new Set();
         set.add(cb);
@@ -605,12 +777,17 @@ export class PluginRuntime {
     });
 
     const httpFetchApi = Object.freeze({
-      request: (req: Parameters<typeof ipc.pluginHttpFetch>[1]) => ipc.pluginHttpFetch(pluginId, req),
+      request: async (req: Parameters<typeof ipc.pluginHttpFetch>[1]) => {
+        requireCapability("http-fetch");
+        return ipc.pluginHttpFetch(pluginId, req);
+      },
     });
 
     const fsApi = Object.freeze({
-      listLocalFiles: (dir: string, extensions?: string[]) =>
-        ipc.pluginListLocalFiles(pluginId, dir, extensions),
+      listLocalFiles: async (dir: string, extensions?: string[]) => {
+        requireCapability("fs-read-shaders");
+        return ipc.pluginListLocalFiles(pluginId, dir, extensions);
+      },
     });
 
     const uiApi = Object.freeze({

@@ -1,7 +1,14 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { PluginRuntime, resolveRelativeModulePath } from "../lib/plugin-runtime";
+import {
+  SANDBOX_BOOTSTRAP_SCRIPT,
+  SANDBOX_BOOTSTRAP_SHA256,
+  SandboxedPluginHost,
+  buildSandboxSrcdoc,
+} from "../lib/plugin-sandbox";
 import type { PluginRecord } from "../types/ipc";
 
 function makeRuntime() {
@@ -301,5 +308,282 @@ describe("PluginRuntime SDK v1", () => {
       if (typeof cleanup === "function") cleanup();
     }
     runtime.disposeAll();
+  });
+
+  it("enforces strict CSP in tauri.conf.json pinned to the sandbox bootstrap script hash", () => {
+    const confPath = path.resolve(process.cwd(), "src-tauri/tauri.conf.json");
+    const conf = JSON.parse(fs.readFileSync(confPath, "utf8")) as {
+      app?: { security?: { csp?: string | null } };
+    };
+    const csp = conf.app?.security?.csp;
+    expect(typeof csp).toBe("string");
+    expect(csp).toBeTruthy();
+
+    const expectedHash =
+      "sha256-" + crypto.createHash("sha256").update(SANDBOX_BOOTSTRAP_SCRIPT, "utf8").digest("base64");
+    expect(SANDBOX_BOOTSTRAP_SHA256).toBe(expectedHash);
+    expect(csp).toContain(`'${expectedHash}'`);
+    expect(csp).toContain("object-src 'none'");
+    expect(csp).toContain("form-action 'none'");
+    expect(csp).not.toContain("unsafe-eval");
+
+    const scriptSrc = (csp ?? "")
+      .split(";")
+      .map((s) => s.trim())
+      .find((s) => s.startsWith("script-src "));
+    expect(scriptSrc).toBeTruthy();
+    expect(scriptSrc).not.toContain("unsafe-inline");
+
+    const srcdoc = buildSandboxSrcdoc();
+    expect(srcdoc).toContain(`'${expectedHash}'`);
+    expect(srcdoc).toContain("connect-src 'none'");
+  });
+
+  it("prevents third-party plugin scripts from accessing Tauri internals or ungranted capabilities", async () => {
+    const tauriInvokeSpy = vi.fn().mockResolvedValue("pwned");
+    const hostGlobal = globalThis as Record<string, unknown>;
+    const prevInternals = hostGlobal.__TAURI_INTERNALS__;
+    const prevTauri = hostGlobal.__TAURI__;
+    hostGlobal.__TAURI_INTERNALS__ = { invoke: tauriInvokeSpy };
+    hostGlobal.__TAURI__ = { core: { invoke: tauriInvokeSpy } };
+
+    try {
+      const { runtime, toasts } = makeRuntime();
+      const untrusted: PluginRecord = {
+        id: "untrusted-probe",
+        name: "Untrusted Probe",
+        version: "0.1.0",
+        description: "Attempts to reach Tauri IPC internals and ungranted mpv API",
+        author: "ThirdParty",
+        api_version: "1.0",
+        entry: "index.js",
+        slots: [],
+        capabilities: ["mpv"],
+        granted_capabilities: [],
+        enabled: true,
+        builtin: false,
+        root_dir: "plugins/untrusted-probe",
+        bundled_files: ["index.js"],
+        declared_locales: {},
+        module_sources: {
+          "index.js": `
+            export async function activate(ctx) {
+              const findings = [
+                typeof window.__TAURI_INTERNALS__,
+                typeof globalThis.__TAURI_INTERNALS__,
+                typeof self.__TAURI_INTERNALS__,
+                typeof top.__TAURI_INTERNALS__,
+                typeof parent.__TAURI_INTERNALS__,
+                typeof window.__TAURI__,
+                "__TAURI_INTERNALS__" in window,
+              ];
+              let fnBlocked = false;
+              try {
+                new Function("return 1");
+              } catch {
+                fnBlocked = true;
+              }
+              let mpvDenied = false;
+              try {
+                await ctx.mpv.command(["stop"]);
+              } catch (err) {
+                mpvDenied = String(err).includes("Permission denied");
+              }
+              ctx.ui.showToast(JSON.stringify({ findings, fnBlocked, mpvDenied }), "info");
+            }
+          `,
+        },
+      };
+
+      await runtime.syncPlugins([untrusted]);
+      expect(runtime.getPluginError("untrusted-probe")).toBeUndefined();
+      expect(runtime.isLoaded("untrusted-probe")).toBe(true);
+      expect(tauriInvokeSpy).not.toHaveBeenCalled();
+
+      const report = JSON.parse(toasts[0]) as {
+        findings: unknown[];
+        fnBlocked: boolean;
+        mpvDenied: boolean;
+      };
+      expect(report.findings).toEqual([
+        "undefined",
+        "undefined",
+        "undefined",
+        "undefined",
+        "undefined",
+        "undefined",
+        false,
+      ]);
+      expect(report.fnBlocked).toBe(true);
+      expect(report.mpvDenied).toBe(true);
+      runtime.disposeAll();
+    } finally {
+      if (prevInternals === undefined) {
+        delete hostGlobal.__TAURI_INTERNALS__;
+      } else {
+        hostGlobal.__TAURI_INTERNALS__ = prevInternals;
+      }
+      if (prevTauri === undefined) {
+        delete hostGlobal.__TAURI__;
+      } else {
+        hostGlobal.__TAURI__ = prevTauri;
+      }
+    }
+  });
+
+  it("configures SandboxedPluginHost iframe without allow-same-origin and authenticates RPC tokens", async () => {
+    const showToast = vi.fn();
+    const record: PluginRecord = {
+      id: "sandbox-bridge-test",
+      name: "Sandbox Bridge",
+      version: "0.1.0",
+      description: "RPC bridge isolation test",
+      author: "ThirdParty",
+      api_version: "1.0",
+      entry: "index.js",
+      slots: ["toolbar-action"],
+      capabilities: ["mpv"],
+      granted_capabilities: [],
+      enabled: true,
+      builtin: false,
+      root_dir: "plugins/sandbox-bridge-test",
+      bundled_files: ["index.js"],
+      declared_locales: {},
+      module_sources: { "index.js": "export function activate() {}" },
+    };
+
+    const fakeCtx = {
+      pluginId: record.id,
+      rootDir: record.root_dir,
+      locale: "en" as const,
+      theme: "dark" as const,
+      t: (k: string) => k,
+      onLocaleChange: () => () => {},
+      onThemeChange: () => () => {},
+      mpv: {
+        getTelemetry: async () => {
+          throw new Error("Permission denied");
+        },
+        getCachedTelemetry: () => {
+          throw new Error("Permission denied");
+        },
+        subscribeTelemetry: () => () => {},
+        command: async () => {
+          throw new Error("Permission denied");
+        },
+        setProperty: async () => {
+          throw new Error("Permission denied");
+        },
+        getProperty: async () => {
+          throw new Error("Permission denied");
+        },
+        openFile: async () => {},
+        openUrl: async () => {},
+        runBenchmark: async () => {
+          throw new Error("Permission denied");
+        },
+      },
+      storage: { get: async () => null, set: async () => {} },
+      keychain: { get: async () => null, set: async () => {}, delete: async () => {} },
+      subprocess: {
+        run: async () => ({ exit_code: 0, stdout: "", stderr: "", truncated: false }),
+      },
+      httpShare: {
+        start: async () => {
+          throw new Error("Permission denied");
+        },
+        stop: async () => {},
+      },
+      ws: {
+        connect: async () => "c1",
+        send: async () => {},
+        close: async () => {},
+        onMessage: () => () => {},
+        onClose: () => () => {},
+      },
+      httpFetch: {
+        request: async () => {
+          throw new Error("Permission denied");
+        },
+      },
+      fs: { listLocalFiles: async () => [] },
+      ui: {
+        showToast,
+        openDrawerTab: () => {},
+        closeDrawer: () => {},
+        setTrayStatus: () => {},
+        registerSlot: () => () => {},
+        updateSlot: () => {},
+      },
+    };
+
+    const host = new SandboxedPluginHost({
+      record,
+      ctx: fakeCtx,
+      initialLocale: "en",
+      initialTheme: "dark",
+      initialTelemetry: {
+        current_vo: "gpu-next",
+        gpu_context: "macvk",
+        hwdec_current: "no",
+        video_width: 0,
+        video_height: 0,
+        osd_width: 0,
+        osd_height: 0,
+        display_fps: 60,
+        estimated_vf_fps: 0,
+        vo_drop: 0,
+        dec_drop: 0,
+        vo_delayed: 0,
+        time_pos: 0,
+        duration: 0,
+        pause: true,
+        volume: 100,
+        mute: false,
+        speed: 1,
+        filename: "",
+        media_title: "",
+        glsl_shaders: "",
+        vf: "",
+        sub_delay: 0,
+        sub_scale: 1,
+        eof_reached: false,
+        idle_active: true,
+        path: "",
+      },
+    });
+
+    expect(host.iframe.getAttribute("sandbox")).toBe("allow-scripts");
+    expect(host.iframe.getAttribute("sandbox")).not.toContain("allow-same-origin");
+    expect(host.iframe.getAttribute("sandbox")).not.toContain("allow-top-navigation");
+
+    // Wrong token must be silently ignored.
+    await host.handleMessageEvent({
+      source: host.iframe.contentWindow,
+      data: {
+        __lunaSandbox: true,
+        token: "forged-token",
+        type: "ui-toast",
+        message: "forged",
+      },
+    });
+    expect(showToast).not.toHaveBeenCalled();
+
+    // Valid token forwards authorized UI bridge call.
+    await host.handleMessageEvent({
+      source: host.iframe.contentWindow,
+      data: {
+        __lunaSandbox: true,
+        token: host.token,
+        type: "ui-toast",
+        message: "verified",
+        tone: "success",
+      },
+    });
+    expect(showToast).toHaveBeenCalledWith("verified", "success");
+
+    // Ungranted capability RPC rejects cleanly.
+    await expect(host.dispatchRpc("mpv.command", [["stop"]])).rejects.toThrow("Permission denied");
+    host.dispose();
   });
 });

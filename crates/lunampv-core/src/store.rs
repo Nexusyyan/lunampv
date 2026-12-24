@@ -7,12 +7,14 @@ use crate::settings::{AppSettings, SettingsPatch};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::fs::{self, File};
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::RwLock;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 use thiserror::Error;
+use tracing::warn;
 
 const SETTINGS_FILE: &str = "settings.json";
 const HISTORY_FILE: &str = "history.json";
@@ -84,10 +86,70 @@ pub fn atomic_write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     write_result
 }
 
-fn load_json_or_default<T: DeserializeOwned + Default>(path: &Path) -> T {
+fn backup_corrupt_file(path: &Path) -> Option<PathBuf> {
+    if !path.is_file() {
+        return None;
+    }
+    let ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("data.json");
+
+    let mut candidate = path.with_file_name(format!("{file_name}.corrupt.{ts}"));
+    if candidate.exists() {
+        let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        candidate = path.with_file_name(format!("{file_name}.corrupt.{ts}.{seq}"));
+    }
+
+    if fs::rename(path, &candidate).is_ok() {
+        return Some(candidate);
+    }
+    if fs::copy(path, &candidate).is_ok() {
+        let _ = fs::remove_file(path);
+        return Some(candidate);
+    }
+    None
+}
+
+fn load_json_or_default<T: DeserializeOwned + Default>(
+    path: &Path,
+    corrupt_backups: &mut Vec<PathBuf>,
+) -> T {
     match fs::read_to_string(path) {
-        Ok(text) => serde_json::from_str(&text).unwrap_or_default(),
-        Err(_) => T::default(),
+        Ok(text) => match serde_json::from_str(&text) {
+            Ok(parsed) => parsed,
+            Err(err) => {
+                let backup = backup_corrupt_file(path);
+                if let Some(ref backup_path) = backup {
+                    corrupt_backups.push(backup_path.clone());
+                }
+                warn!(
+                    path = %path.display(),
+                    backup = ?backup.as_ref().map(|p| p.display().to_string()),
+                    error = %err,
+                    "corrupt core store JSON backed up before falling back to defaults"
+                );
+                T::default()
+            }
+        },
+        Err(err) if err.kind() == ErrorKind::NotFound => T::default(),
+        Err(err) => {
+            let backup = backup_corrupt_file(path);
+            if let Some(ref backup_path) = backup {
+                corrupt_backups.push(backup_path.clone());
+            }
+            warn!(
+                path = %path.display(),
+                backup = ?backup.as_ref().map(|p| p.display().to_string()),
+                error = %err,
+                "unreadable core store JSON backed up before falling back to defaults"
+            );
+            T::default()
+        }
     }
 }
 
@@ -97,6 +159,7 @@ pub struct CoreStore {
     settings: RwLock<AppSettings>,
     history: RwLock<HistoryFile>,
     playlist: RwLock<PlaylistState>,
+    corrupt_backups: Vec<PathBuf>,
 }
 
 impl CoreStore {
@@ -104,13 +167,18 @@ impl CoreStore {
         let data_dir = data_dir.as_ref().to_path_buf();
         fs::create_dir_all(&data_dir)?;
 
-        let mut settings: AppSettings = load_json_or_default(&data_dir.join(SETTINGS_FILE));
+        let mut corrupt_backups = Vec::new();
+
+        let mut settings: AppSettings =
+            load_json_or_default(&data_dir.join(SETTINGS_FILE), &mut corrupt_backups);
         settings.sanitize();
 
-        let mut history: HistoryFile = load_json_or_default(&data_dir.join(HISTORY_FILE));
+        let mut history: HistoryFile =
+            load_json_or_default(&data_dir.join(HISTORY_FILE), &mut corrupt_backups);
         history.sanitize();
 
-        let mut playlist: PlaylistState = load_json_or_default(&data_dir.join(PLAYLIST_FILE));
+        let mut playlist: PlaylistState =
+            load_json_or_default(&data_dir.join(PLAYLIST_FILE), &mut corrupt_backups);
         playlist.sanitize();
 
         Ok(Self {
@@ -118,6 +186,7 @@ impl CoreStore {
             settings: RwLock::new(settings),
             history: RwLock::new(history),
             playlist: RwLock::new(playlist),
+            corrupt_backups,
         })
     }
 
@@ -127,6 +196,11 @@ impl CoreStore {
 
     pub fn data_dir(&self) -> &Path {
         &self.data_dir
+    }
+
+    /// Returns any `.corrupt.<ts>` backup files created while opening this store.
+    pub fn corrupt_backups(&self) -> &[PathBuf] {
+        &self.corrupt_backups
     }
 
     pub fn settings(&self) -> Result<AppSettings> {
