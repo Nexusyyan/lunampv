@@ -19,6 +19,7 @@ use tracing::warn;
 const SETTINGS_FILE: &str = "settings.json";
 const HISTORY_FILE: &str = "history.json";
 const PLAYLIST_FILE: &str = "playlist.json";
+pub const PROFILE_ENV_VAR: &str = "LUNAMPV_PROFILE";
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -34,9 +35,23 @@ pub enum CoreError {
 
 pub type Result<T> = std::result::Result<T, CoreError>;
 
-/// Resolve the default application data directory.
-/// Supports portable mode when `portable.json` or `lunampv-data/` sits beside the executable.
-pub fn resolve_data_dir() -> PathBuf {
+/// Resolve the application data directory with optional explicit `--profile` override
+/// and `LUNAMPV_PROFILE` environment variable support.
+/// Priority: explicit `profile` arg -> `LUNAMPV_PROFILE` env -> portable sibling dir -> OS data dir.
+pub fn resolve_data_dir_with_profile(profile: Option<&Path>) -> PathBuf {
+    if let Some(p) = profile
+        && !p.as_os_str().is_empty()
+    {
+        return p.to_path_buf();
+    }
+
+    if let Some(raw_env) = std::env::var_os(PROFILE_ENV_VAR) {
+        let trimmed = raw_env.to_string_lossy();
+        if !trimmed.trim().is_empty() {
+            return PathBuf::from(trimmed.trim());
+        }
+    }
+
     if let Ok(exe) = std::env::current_exe()
         && let Some(exe_dir) = exe.parent()
     {
@@ -51,6 +66,11 @@ pub fn resolve_data_dir() -> PathBuf {
         .or_else(dirs::config_dir)
         .unwrap_or_else(std::env::temp_dir)
         .join("LunaMPV")
+}
+
+/// Resolve the default application data directory (honoring `LUNAMPV_PROFILE` and portable mode).
+pub fn resolve_data_dir() -> PathBuf {
+    resolve_data_dir_with_profile(None)
 }
 
 /// Atomically serialize a value as pretty JSON by writing to a sibling temp file,
@@ -192,6 +212,10 @@ impl CoreStore {
 
     pub fn open_default() -> Result<Self> {
         Self::open(resolve_data_dir())
+    }
+
+    pub fn open_with_profile(profile: Option<&Path>) -> Result<Self> {
+        Self::open(resolve_data_dir_with_profile(profile))
     }
 
     pub fn data_dir(&self) -> &Path {

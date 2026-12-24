@@ -17,7 +17,10 @@ pub use settings::{
     MAX_WINDOW_WIDTH, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, SETTINGS_SCHEMA_VERSION, SettingsPatch,
     resolve_platform_gpu_backend, resolve_platform_hwdec,
 };
-pub use store::{CoreError, CoreStore, Result, atomic_write_json, resolve_data_dir};
+pub use store::{
+    CoreError, CoreStore, PROFILE_ENV_VAR, Result, atomic_write_json, resolve_data_dir,
+    resolve_data_dir_with_profile,
+};
 
 #[cfg(test)]
 mod tests {
@@ -499,5 +502,11 @@ mod tests {
         assert_eq!(override_km, pot);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn explicit_profile_override_resolves_verbatim() {
+        let custom = PathBuf::from("/tmp/lunampv-isolated-profile-test");
+        assert_eq!(resolve_data_dir_with_profile(Some(&custom)), custom);
     }
 }

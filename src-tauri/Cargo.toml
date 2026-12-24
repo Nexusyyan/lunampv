@@ -18,17 +18,25 @@ path = "src/main.rs"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+anyhow = { workspace = true, optional = true }
+chrono.workspace = true
+clap.workspace = true
 dirs.workspace = true
 lunampv-core.workspace = true
 lunampv-mpv.workspace = true
 lunampv-plugin.workspace = true
 lunampv-updater.workspace = true
+rmcp = { workspace = true, optional = true }
+schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2", features = ["macos-private-api", "tray-icon", "image-png"] }
 tauri-plugin-dialog = "2"
 tokio.workspace = true
 tracing.workspace = true
+tracing-appender.workspace = true
+tracing-subscriber.workspace = true
+zip.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
@@ -68,6 +76,7 @@ windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
+    "Win32_System_Console",
     "Win32_System_LibraryLoader",
     "Win32_System_Registry",
     "Win32_UI_Shell",
@@ -75,5 +84,6 @@ windows = { version = "0.62", features = [
 ] }
 
 [features]
-default = ["custom-protocol"]
+default = ["custom-protocol", "mcp"]
 custom-protocol = ["tauri/custom-protocol"]
+mcp = ["dep:rmcp", "dep:anyhow"]

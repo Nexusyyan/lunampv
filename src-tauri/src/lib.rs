@@ -1,16 +1,25 @@
 //! LunaMPV Tauri v2 desktop host wiring native libmpv embedding, Plugin SDK v1,
-//! in-app self-updater, custom 308px tray popover, and OS media file associations.
+//! in-app self-updater, custom 308px tray popover, OS media file associations,
+//! CLI `--json`, and stdio MCP server.
 
+pub mod agent_core;
+pub mod cli;
 mod commands;
+pub mod logging;
+#[cfg(feature = "mcp")]
+pub mod mcp;
 mod platform;
 mod thumbnails;
 mod tray;
 
+use agent_core::{RuntimeStatusSnapshot, remove_runtime_status, write_instance_lock, write_runtime_status};
+use chrono::Utc;
+use cli::GuiLaunchOptions;
 #[cfg(target_os = "macos")]
 use commands::OpenMediaPayload;
 use lunampv_core::{
     AppSettings, CoreStore, MAX_WINDOW_HEIGHT, MAX_WINDOW_WIDTH, MIN_WINDOW_HEIGHT,
-    MIN_WINDOW_WIDTH, SettingsPatch,
+    MIN_WINDOW_WIDTH, SettingsPatch, resolve_data_dir_with_profile,
 };
 use lunampv_mpv::MpvController;
 use lunampv_plugin::{PluginHost, WsEvent};
@@ -54,34 +63,6 @@ pub struct MonitorWorkArea {
 pub struct RestoredWindowRect {
     pub size: Option<(u32, u32)>,
     pub position: Option<(i32, i32)>,
-}
-
-#[derive(Debug, Clone, Default)]
-struct CliArgs {
-    overlay_mode_override: Option<String>,
-    initial_media_path: Option<String>,
-}
-
-impl CliArgs {
-    fn parse() -> Self {
-        let mut out = Self::default();
-        let mut iter = std::env::args().skip(1);
-        while let Some(arg) = iter.next() {
-            if arg == "--overlay-mode" {
-                out.overlay_mode_override = iter.next();
-            } else if let Some(val) = arg.strip_prefix("--overlay-mode=") {
-                out.overlay_mode_override = Some(val.to_string());
-            } else if arg == "--file" {
-                out.initial_media_path = iter.next();
-            } else if let Some(val) = arg.strip_prefix("--file=") {
-                out.initial_media_path = Some(val.to_string());
-            } else if !arg.starts_with('-') && out.initial_media_path.is_none() {
-                // Ignore macOS LaunchServices -psn_* arguments.
-                out.initial_media_path = Some(arg);
-            }
-        }
-        out
-    }
 }
 
 pub struct AppState {
@@ -510,6 +491,7 @@ pub fn request_graceful_exit(app: &AppHandle, exit_code: i32) -> bool {
     }
 
     persist_main_window_and_playback_state(app);
+    remove_runtime_status(state.store.data_dir());
     tray::hide_tray_popover(app);
     if let Some(main_win) = app.get_webview_window("main") {
         let _ = main_win.hide();
@@ -563,14 +545,51 @@ pub fn request_graceful_exit(app: &AppHandle, exit_code: i32) -> bool {
     true
 }
 
+pub fn sync_gui_runtime_status(app: &AppHandle, last_error: Option<String>) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    let window_visible = app
+        .get_webview_window("main")
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(false);
+    let tray_ready = app.tray_by_id(tray::TRAY_ID).is_some();
+    let active_plugins = state
+        .plugins
+        .manager
+        .list()
+        .into_iter()
+        .filter(|p| p.enabled)
+        .count();
+    let snap = RuntimeStatusSnapshot {
+        pid: std::process::id(),
+        window_visible,
+        tray_ready,
+        mpv_initialized: state.mpv.is_initialized(),
+        overlay_mode: state.overlay_mode.clone(),
+        active_plugins,
+        last_error,
+        updated_at: Utc::now().to_rfc3339(),
+    };
+    write_runtime_status(state.store.data_dir(), &snap);
+}
+
+#[allow(dead_code)]
 pub fn run() {
-    let cli = CliArgs::parse();
+    run_gui(GuiLaunchOptions::default());
+}
+
+pub fn run_gui(opts: GuiLaunchOptions) {
+    let profile_dir = resolve_data_dir_with_profile(opts.profile.as_deref());
+    let _log_guard = logging::init_logging(&profile_dir.join("logs"));
+    let _ = std::fs::create_dir_all(&profile_dir);
+    write_instance_lock(&profile_dir);
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
             let store = Arc::new(
-                CoreStore::open_default()
+                CoreStore::open(&profile_dir)
                     .map_err(|e| format!("failed to open LunaMPV CoreStore: {e}"))?,
             );
             let settings = match store.settings() {
@@ -580,7 +599,7 @@ pub fn run() {
                     AppSettings::default()
                 }
             };
-            let requested_overlay = cli
+            let requested_overlay = opts
                 .overlay_mode_override
                 .clone()
                 .unwrap_or_else(|| settings.overlay_mode.clone());
@@ -653,7 +672,7 @@ pub fn run() {
                 wid: overlay.wid,
                 overlay_mode: overlay.overlay_mode,
                 last_update_check: Mutex::new(None),
-                pending_open_media: Mutex::new(cli.initial_media_path.clone()),
+                pending_open_media: Mutex::new(opts.initial_media_path.clone()),
                 window_bounds_restored: AtomicBool::new(false),
                 last_window_bounds: Mutex::new(initial_bounds),
                 bounds_save_seq: AtomicU64::new(0),
@@ -672,6 +691,7 @@ pub fn run() {
             app.state::<AppState>()
                 .window_bounds_restored
                 .store(true, Ordering::SeqCst);
+            sync_gui_runtime_status(app.handle(), None);
 
             Ok(())
         })
@@ -839,6 +859,7 @@ pub fn run() {
                 if state.exit_state.load(Ordering::SeqCst) == EXIT_IDLE {
                     persist_main_window_and_playback_state(app_handle);
                 }
+                remove_runtime_status(state.store.data_dir());
                 state.plugins.ws.close_all();
                 platform::cleanup_overlay();
                 // On macOS, NSApplication terminate: invokes applicationWillTerminate: -> RunEvent::Exit

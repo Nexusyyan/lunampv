@@ -166,6 +166,7 @@ pub async fn mpv_attach_and_init(app: AppHandle) -> Result<MpvInitInfo, String> 
         let _ = app.emit_to("main", "app-open-media", OpenMediaPayload { path: pending_path });
     }
 
+    crate::sync_gui_runtime_status(&app, None);
     Ok(info)
 }
 
@@ -577,6 +578,15 @@ pub fn settings_update(patch: SettingsPatch, app: AppHandle) -> Result<AppSettin
         &updated.locale,
         &updated.tray_click_action,
     );
+    tracing::info!(
+        target: "audit",
+        source = "gui",
+        action = "update_settings",
+        object_id = "settings",
+        locale = %updated.locale,
+        theme = %updated.theme,
+        "updated settings from GUI"
+    );
     Ok(updated)
 }
 
@@ -607,7 +617,15 @@ pub fn history_clear(app: AppHandle) -> Result<(), String> {
     app.state::<AppState>()
         .store
         .clear_history()
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    tracing::info!(
+        target: "audit",
+        source = "gui",
+        action = "clear_history",
+        object_id = "history",
+        "cleared history from GUI"
+    );
+    Ok(())
 }
 
 #[tauri::command]
@@ -703,10 +721,21 @@ pub fn plugin_set_enabled(
     enabled: bool,
     app: AppHandle,
 ) -> Result<PluginInfo, String> {
-    app.state::<AppState>()
+    let info = app
+        .state::<AppState>()
         .plugins
         .set_enabled(&plugin_id, enabled)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    tracing::info!(
+        target: "audit",
+        source = "gui",
+        action = "set_plugin_enabled",
+        object_id = %plugin_id,
+        enabled,
+        "updated plugin enabled state from GUI"
+    );
+    crate::sync_gui_runtime_status(&app, None);
+    Ok(info)
 }
 
 #[tauri::command]
@@ -715,11 +744,20 @@ pub fn plugin_set_capabilities(
     capabilities: Vec<PluginCapability>,
     app: AppHandle,
 ) -> Result<PluginInfo, String> {
-    app.state::<AppState>()
+    let info = app
+        .state::<AppState>()
         .plugins
         .manager
         .set_capabilities(&plugin_id, capabilities)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    tracing::info!(
+        target: "audit",
+        source = "gui",
+        action = "set_plugin_capabilities",
+        object_id = %plugin_id,
+        "updated plugin capabilities from GUI"
+    );
+    Ok(info)
 }
 
 #[tauri::command]
@@ -727,11 +765,21 @@ pub fn plugin_install_from_path(
     source_path: String,
     app: AppHandle,
 ) -> Result<PluginInfo, String> {
-    app.state::<AppState>()
+    let info = app
+        .state::<AppState>()
         .plugins
         .manager
         .install_from_path(std::path::Path::new(&source_path))
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    tracing::info!(
+        target: "audit",
+        source = "gui",
+        action = "install_plugin",
+        object_id = %info.manifest.id,
+        "installed plugin from GUI"
+    );
+    crate::sync_gui_runtime_status(&app, None);
+    Ok(info)
 }
 
 #[tauri::command]
@@ -739,7 +787,16 @@ pub fn plugin_uninstall(plugin_id: String, app: AppHandle) -> Result<(), String>
     app.state::<AppState>()
         .plugins
         .uninstall(&plugin_id)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    tracing::info!(
+        target: "audit",
+        source = "gui",
+        action = "uninstall_plugin",
+        object_id = %plugin_id,
+        "uninstalled plugin from GUI"
+    );
+    crate::sync_gui_runtime_status(&app, None);
+    Ok(())
 }
 
 #[tauri::command]
