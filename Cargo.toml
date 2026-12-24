@@ -34,7 +34,7 @@ tracing = "0.1"
 tracing-appender = "0.2.6"
 tracing-subscriber = { version = "0.3.24", features = ["json", "env-filter", "fmt"] }
 uuid = { version = "1", features = ["v4", "serde"] }
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 lunampv-core = { path = "crates/lunampv-core" }
 lunampv-mpv = { path = "crates/lunampv-mpv" }
