@@ -25,7 +25,7 @@ pub struct UpdateApplyResult {
     pub applied_at: String,
 }
 
-/// Complete swap specification shared between the in-process helper and detached swap scripts.
+/// Complete swap specification shared between the detached helper binary and swap routines.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UpdatePlan {
     pub parent_pid: u32,
@@ -38,6 +38,10 @@ pub struct UpdatePlan {
     pub to_version: String,
     pub to_tag: String,
     pub relaunch: bool,
+    #[serde(default)]
+    pub requires_elevation: bool,
+    #[serde(default)]
+    pub cleanup_dir: Option<PathBuf>,
 }
 
 /// Persists `UpdateApplyResult` atomically to `path`.
@@ -150,6 +154,17 @@ fn apply_macos_bundle_swap(plan: &UpdatePlan) -> UpdaterResult<()> {
             message: format!("failed moving staged bundle into place: {err}"),
             rolled_back,
         });
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let _ = Command::new("xattr")
+            .args(["-dr", "com.apple.quarantine"])
+            .arg(&plan.target_root)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
     }
 
     if had_existing {
@@ -629,7 +644,136 @@ pub fn spawn_detached_swap(plan: &UpdatePlan, script_dir: &Path) -> UpdaterResul
     }
 }
 
-/// Optional helper-mode entrypoint for `main()` if invoked with `--apply-update --plan <path>`.
+/// Copies the current binary to a temporary helper executable in `staging_dir`, writes `plan`
+/// as JSON, and spawns the detached helper with `--apply-update --plan <plan_path>`.
+/// On Windows, prompts UAC (`-Verb RunAs`) only when `plan.requires_elevation` is true.
+pub fn spawn_detached_helper(plan: &UpdatePlan, staging_dir: &Path) -> UpdaterResult<PathBuf> {
+    std::fs::create_dir_all(staging_dir)?;
+    let helper_id = Uuid::new_v4().simple();
+
+    let helper_name = match plan.target {
+        UpdateTarget::WindowsX64Portable => format!("lunampv-update-helper-{helper_id}.exe"),
+        UpdateTarget::MacosArm64 | UpdateTarget::MacosX86_64 => {
+            format!("lunampv-update-helper-{helper_id}")
+        }
+    };
+    let helper_path = staging_dir.join(helper_name);
+    let plan_path = staging_dir.join(format!("update-plan-{helper_id}.json"));
+
+    std::fs::copy(&plan.executable_path, &helper_path).map_err(|e| UpdaterError::SwapFailed {
+        message: format!(
+            "failed staging update helper binary from '{}': {e}",
+            plan.executable_path.display()
+        ),
+        rolled_back: true,
+    })?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&helper_path, std::fs::Permissions::from_mode(0o700));
+    }
+
+    let plan_bytes = serde_json::to_vec_pretty(plan)?;
+    std::fs::write(&plan_path, plan_bytes)?;
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+        if plan.requires_elevation {
+            let cmd_str = format!(
+                "Start-Process -FilePath {} -ArgumentList '--apply-update','--plan',{} -Verb RunAs -WindowStyle Hidden",
+                ps_quote(&helper_path.to_string_lossy()),
+                ps_quote(&plan_path.to_string_lossy()),
+            );
+            Command::new("powershell.exe")
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-WindowStyle",
+                    "Hidden",
+                    "-Command",
+                    &cmd_str,
+                ])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .creation_flags(DETACHED_PROCESS | CREATE_NO_WINDOW)
+                .spawn()
+                .map_err(|e| UpdaterError::SwapFailed {
+                    message: format!("failed spawning elevated Windows update helper: {e}"),
+                    rolled_back: true,
+                })?;
+        } else {
+            Command::new(&helper_path)
+                .args(["--apply-update", "--plan"])
+                .arg(&plan_path)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .creation_flags(DETACHED_PROCESS | CREATE_NO_WINDOW)
+                .spawn()
+                .map_err(|e| UpdaterError::SwapFailed {
+                    message: format!("failed spawning detached Windows update helper: {e}"),
+                    rolled_back: true,
+                })?;
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        Command::new(&helper_path)
+            .args(["--apply-update", "--plan"])
+            .arg(&plan_path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| UpdaterError::SwapFailed {
+                message: format!("failed spawning detached update helper: {e}"),
+                rolled_back: true,
+            })?;
+    }
+
+    Ok(plan_path)
+}
+
+/// Executes an update plan from `plan_path`: waits for the parent process to exit, performs
+/// atomic swap with automatic rollback, relaunches the updated binary if requested, and cleans
+/// up plan/staging artifacts. Returns process exit code (`0` on success, `1` on failure).
+pub fn run_helper_with_plan(plan_path: &Path) -> i32 {
+    let raw = match std::fs::read_to_string(plan_path) {
+        Ok(s) => s,
+        Err(_) => return 1,
+    };
+    let plan: UpdatePlan = match serde_json::from_str(&raw) {
+        Ok(p) => p,
+        Err(_) => return 1,
+    };
+
+    wait_for_pid_exit(plan.parent_pid, Duration::from_secs(30));
+
+    let code = match apply_staged_swap(&plan) {
+        Ok(_) => {
+            if plan.relaunch {
+                relaunch_target(&plan);
+            }
+            0
+        }
+        Err(_) => 1,
+    };
+
+    let _ = std::fs::remove_file(plan_path);
+    if let Some(ref cleanup_dir) = plan.cleanup_dir {
+        let _ = remove_path_any(cleanup_dir);
+    }
+    code
+}
+
+/// Helper-mode entrypoint for `main()` when invoked with `--apply-update --plan <path>`.
 /// Returns `Some(exit_code)` when helper mode ran, or `None` for normal app startup.
 pub fn maybe_run_helper_from_args() -> Option<i32> {
     let args: Vec<String> = std::env::args().collect();
@@ -638,34 +782,13 @@ pub fn maybe_run_helper_from_args() -> Option<i32> {
     }
     let plan_idx = args.iter().position(|a| a == "--plan")?;
     let plan_path = PathBuf::from(args.get(plan_idx + 1)?);
-
-    let raw = match std::fs::read_to_string(&plan_path) {
-        Ok(s) => s,
-        Err(_) => return Some(1),
-    };
-    let plan: UpdatePlan = match serde_json::from_str(&raw) {
-        Ok(p) => p,
-        Err(_) => return Some(1),
-    };
-
-    wait_for_pid_exit(plan.parent_pid, Duration::from_secs(30));
-
-    match apply_staged_swap(&plan) {
-        Ok(_) => {
-            if plan.relaunch {
-                relaunch_target(&plan);
-            }
-            let _ = std::fs::remove_file(&plan_path);
-            Some(0)
-        }
-        Err(_) => {
-            let _ = std::fs::remove_file(&plan_path);
-            Some(1)
-        }
-    }
+    Some(run_helper_with_plan(&plan_path))
 }
 
 fn wait_for_pid_exit(pid: u32, timeout: Duration) {
+    if pid == 0 {
+        return;
+    }
     let start = std::time::Instant::now();
     while start.elapsed() < timeout {
         if !is_pid_alive(pid) {
@@ -673,6 +796,26 @@ fn wait_for_pid_exit(pid: u32, timeout: Duration) {
         }
         std::thread::sleep(Duration::from_millis(200));
     }
+}
+
+/// Parses `tasklist /FI "PID eq <pid>" /FO CSV /NH` output to check whether `pid` is alive.
+pub fn parse_tasklist_pid_alive(output: &str, pid: u32) -> bool {
+    let pid_str = pid.to_string();
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if !trimmed.starts_with('"') {
+            continue;
+        }
+        let mut cols = trimmed.split("\",\"");
+        let _image = cols.next();
+        if let Some(second_col) = cols.next() {
+            let cleaned = second_col.trim_matches('"').trim();
+            if cleaned == pid_str {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 #[cfg(unix)]
@@ -686,7 +829,28 @@ fn is_pid_alive(pid: u32) -> bool {
         .unwrap_or(false)
 }
 
-#[cfg(not(unix))]
+#[cfg(target_os = "windows")]
+fn is_pid_alive(pid: u32) -> bool {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let filter = format!("PID eq {pid}");
+    let Ok(output) = Command::new("tasklist")
+        .args(["/FI", &filter, "/FO", "CSV", "/NH"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+    else {
+        return false;
+    };
+    if !output.status.success() {
+        return false;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    parse_tasklist_pid_alive(&text, pid)
+}
+
+#[cfg(not(any(unix, target_os = "windows")))]
 fn is_pid_alive(_pid: u32) -> bool {
     false
 }
@@ -703,11 +867,21 @@ fn relaunch_target(plan: &UpdatePlan) {
                 .spawn();
         }
         UpdateTarget::WindowsX64Portable => {
-            let _ = Command::new(&plan.executable_path)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn();
+            if plan.requires_elevation {
+                // Relaunch desktop GUI unelevated via explorer.exe when helper ran elevated.
+                let _ = Command::new("explorer.exe")
+                    .arg(&plan.executable_path)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn();
+            } else {
+                let _ = Command::new(&plan.executable_path)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn();
+            }
         }
     }
 }
@@ -753,6 +927,8 @@ mod tests {
             to_version: "0.2.0".into(),
             to_tag: "v0.2.0".into(),
             relaunch: false,
+            requires_elevation: false,
+            cleanup_dir: None,
         };
 
         let res = apply_staged_swap(&plan).expect("swap");
@@ -799,6 +975,8 @@ mod tests {
             to_version: "0.2.0".into(),
             to_tag: "v0.2.0".into(),
             relaunch: false,
+            requires_elevation: false,
+            cleanup_dir: None,
         };
 
         let res = apply_staged_swap(&plan).expect("swap");
@@ -871,6 +1049,8 @@ mod tests {
             to_version: "0.2.0".into(),
             to_tag: "v0.2.0".into(),
             relaunch: true,
+            requires_elevation: false,
+            cleanup_dir: None,
         };
 
         let sh = generate_macos_swap_script(&plan);
@@ -883,5 +1063,59 @@ mod tests {
         assert!(ps.contains("Move-WithRetry"));
         assert!(ps.contains("portable.json"));
         assert!(ps.contains("Start-Process -FilePath $ExePath"));
+    }
+
+    #[test]
+    fn parses_windows_tasklist_csv_pid_presence() {
+        let alive_out = "\"lunampv.exe\",\"4242\",\"Console\",\"1\",\"95,120 K\"\r\n";
+        assert!(parse_tasklist_pid_alive(alive_out, 4242));
+        assert!(!parse_tasklist_pid_alive(alive_out, 424));
+        assert!(!parse_tasklist_pid_alive(
+            "INFO: No tasks are running which match the specified criteria.\r\n",
+            4242
+        ));
+    }
+
+    #[test]
+    fn helper_plan_runner_swaps_cleans_up_and_writes_apply_result() {
+        let tmp = TempDir::new().expect("tempdir");
+        let target_app = tmp.path().join("LunaMPV.app");
+        let staging_dir = tmp.path().join("staging-job");
+        let staged_app = staging_dir.join("LunaMPV.app");
+        let data_dir = tmp.path().join("data");
+        let plan_path = staging_dir.join("update-plan.json");
+
+        std::fs::create_dir_all(target_app.join("Contents/MacOS")).expect("mkdir");
+        std::fs::write(target_app.join("Contents/MacOS/lunampv"), b"old-bin").expect("write");
+        std::fs::create_dir_all(staged_app.join("Contents/MacOS")).expect("mkdir");
+        std::fs::write(staged_app.join("Contents/MacOS/lunampv"), b"new-bin").expect("write");
+
+        let plan = UpdatePlan {
+            parent_pid: 0,
+            target: UpdateTarget::MacosArm64,
+            target_root: target_app.clone(),
+            staged_root: staged_app,
+            executable_path: target_app.join("Contents/MacOS/lunampv"),
+            result_file: data_dir.join(APPLY_RESULT_FILE_NAME),
+            from_version: "0.1.0".into(),
+            to_version: "0.2.0".into(),
+            to_tag: "v0.2.0".into(),
+            relaunch: false,
+            requires_elevation: false,
+            cleanup_dir: Some(staging_dir.clone()),
+        };
+        std::fs::write(&plan_path, serde_json::to_vec_pretty(&plan).expect("json")).expect("write");
+
+        assert_eq!(run_helper_with_plan(&plan_path), 0);
+        assert_eq!(
+            std::fs::read(target_app.join("Contents/MacOS/lunampv")).expect("read"),
+            b"new-bin"
+        );
+        assert!(!plan_path.exists());
+        assert!(!staging_dir.exists());
+
+        let result = consume_apply_result(&data_dir).expect("consume").expect("some");
+        assert!(result.success);
+        assert_eq!(result.to_version, "0.2.0");
     }
 }

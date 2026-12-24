@@ -231,6 +231,15 @@ export function SettingsModal({
     }
   };
 
+  const handleCancelUpdate = async () => {
+    try {
+      await ipc.updaterCancel();
+      onShowToast(t("settings.about.updateCancelled"), "info");
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : String(err), "danger");
+    }
+  };
+
   const coreTabs: { id: CoreSettingsTabId; label: string; icon: typeof Sliders }[] = [
     { id: "general", label: t("settings.tab.general"), icon: Sliders },
     { id: "playback", label: t("settings.tab.playback"), icon: Monitor },
@@ -1011,42 +1020,75 @@ export function SettingsModal({
                     </span>
                   </Button>
 
-                  {updateCheck?.update_available && updateCheck.in_app_update_supported && (
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      disabled={applyingUpdate}
-                      onClick={() => void handleApplyUpdate()}
-                    >
-                      <Download size={13} />
-                      <span>
-                        {applyingUpdate
-                          ? t("settings.about.updating")
-                          : t("settings.about.downloadApply")}
-                      </span>
-                    </Button>
-                  )}
+                  <div className="flex items-center gap-2">
+                    {updateCheck?.update_available && updateCheck.in_app_update_supported && (
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        disabled={applyingUpdate}
+                        onClick={() => void handleApplyUpdate()}
+                      >
+                        <Download size={13} />
+                        <span>
+                          {applyingUpdate
+                            ? t("settings.about.updating")
+                            : t("settings.about.downloadApply")}
+                        </span>
+                      </Button>
+                    )}
+
+                    {applyingUpdate && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => void handleCancelUpdate()}
+                      >
+                        <X size={13} />
+                        <span>{t("settings.about.cancelDownload")}</span>
+                      </Button>
+                    )}
+                  </div>
                 </div>
 
                 {updateCheck && (
-                  <div className="flex flex-col gap-1.5 text-[12.5px]">
-                    <div className="flex items-center gap-2 font-medium text-[var(--luna-text-primary)] luna-tabular">
-                      <CheckCircle2 size={14} className="text-[var(--luna-success)] shrink-0" />
-                      <span>
-                        {updateCheck.update_available
-                          ? t("settings.about.updateAvailable", {
-                              version: updateCheck.latest_version,
-                            })
-                          : t("settings.about.upToDate", {
-                              version: updateCheck.current_version,
-                            })}
-                      </span>
+                  <div className="flex flex-col gap-2 text-[12.5px]">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 font-medium text-[var(--luna-text-primary)] luna-tabular">
+                        <CheckCircle2 size={14} className="text-[var(--luna-success)] shrink-0" />
+                        <span>
+                          {updateCheck.no_release_yet
+                            ? t("settings.about.noReleaseYet")
+                            : updateCheck.update_available
+                              ? t("settings.about.updateAvailable", {
+                                  version: updateCheck.latest_version,
+                                })
+                              : t("settings.about.upToDate", {
+                                  version: updateCheck.current_version,
+                                })}
+                        </span>
+                      </div>
+                      {updateCheck.checked_at && (
+                        <span className="text-[11px] text-[var(--luna-text-muted)] luna-tabular">
+                          {t("settings.about.lastChecked", {
+                            time: formatCheckedAt(updateCheck.checked_at),
+                          })}
+                        </span>
+                      )}
                     </div>
-                    {updateCheck.release_notes && (
-                      <p className="m-0 text-[12px] text-[var(--luna-text-secondary)] whitespace-pre-line">
-                        {updateCheck.release_notes}
-                      </p>
-                    )}
+
+                    {updateCheck.update_available &&
+                      !updateCheck.in_app_update_supported &&
+                      updateCheck.unsupported_reason && (
+                        <div className="px-2.5 py-2 rounded-[var(--radius-sm)] border border-[var(--luna-border)] bg-[var(--luna-surface)] text-[12px] text-[var(--luna-text-secondary)]">
+                          {updateCheck.unsupported_reason}
+                        </div>
+                      )}
+
+                    <StructuredReleaseNotesView
+                      check={updateCheck}
+                      emptyFallback={t("settings.about.notesFallback")}
+                    />
+
                     {updateCheck.release_url && (
                       <a
                         href={updateCheck.release_url}
@@ -1098,6 +1140,88 @@ export function SettingsModal({
       </div>
     </dialog>
   );
+}
+
+function formatCheckedAt(iso: string): string {
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return iso;
+  return dt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+function renderInlineMarkdown(text: string): React.ReactNode[] {
+  const parts: React.ReactNode[] = [];
+  const tokenRe = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+  let lastIdx = 0;
+  let match: RegExpExecArray | null;
+  let keyIdx = 0;
+  while ((match = tokenRe.exec(text)) !== null) {
+    if (match.index > lastIdx) {
+      parts.push(text.slice(lastIdx, match.index));
+    }
+    const token = match[0];
+    keyIdx += 1;
+    if (token.startsWith("**") && token.endsWith("**")) {
+      parts.push(
+        <strong key={keyIdx} className="font-semibold text-[var(--luna-text-primary)]">
+          {token.slice(2, -2)}
+        </strong>
+      );
+    } else if (token.startsWith("`") && token.endsWith("`")) {
+      parts.push(
+        <code
+          key={keyIdx}
+          className="px-1 py-0.5 rounded bg-[var(--luna-surface)] border border-[var(--luna-border)] luna-telemetry text-[11px] text-[var(--luna-text-primary)]"
+        >
+          {token.slice(1, -1)}
+        </code>
+      );
+    }
+    lastIdx = match.index + token.length;
+  }
+  if (lastIdx < text.length) {
+    parts.push(text.slice(lastIdx));
+  }
+  return parts;
+}
+
+function StructuredReleaseNotesView({
+  check,
+  emptyFallback,
+}: {
+  check: UpdateCheckResult;
+  emptyFallback: string;
+}) {
+  const structured = check.release_notes_structured;
+  if (structured && structured.has_changelog) {
+    return (
+      <div className="max-h-44 overflow-y-auto pr-1 flex flex-col gap-2 text-[12px] text-[var(--luna-text-secondary)]">
+        {structured.summary && <p className="m-0">{renderInlineMarkdown(structured.summary)}</p>}
+        {structured.sections.map((section) => (
+          <div key={section.heading} className="flex flex-col gap-1">
+            <div className="text-[11.5px] font-semibold text-[var(--luna-text-primary)]">
+              {section.heading}
+            </div>
+            <ul className="m-0 pl-4 list-disc flex flex-col gap-0.5">
+              {section.items.map((item, idx) => (
+                <li key={`${section.heading}-${idx}`}>{renderInlineMarkdown(item)}</li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
+    );
+  }
+  if (check.release_notes) {
+    return (
+      <div className="max-h-44 overflow-y-auto pr-1 text-[12px] text-[var(--luna-text-secondary)] whitespace-pre-line">
+        {check.release_notes}
+      </div>
+    );
+  }
+  if (!check.no_release_yet && check.update_available) {
+    return <p className="m-0 text-[12px] text-[var(--luna-text-muted)]">{emptyFallback}</p>;
+  }
+  return null;
 }
 
 function SettingsGroup({ children }: { children: React.ReactNode }) {

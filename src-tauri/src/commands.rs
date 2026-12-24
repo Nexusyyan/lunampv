@@ -14,7 +14,7 @@ use lunampv_plugin::{
     PluginInfo, PluginRecord, SubprocessOutput,
 };
 use lunampv_updater::{
-    FormattedReleaseNotes, UpdateApplyResult, UpdateCheckResult, Updater, UpdaterConfig,
+    FormattedReleaseNotes, UpdateApplyResult, UpdateCheckResult, consume_apply_result,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -44,6 +44,7 @@ pub struct UpdateCheckDto {
     pub release_url: String,
     pub release_notes_raw: String,
     pub release_notes: String,
+    pub release_notes_structured: FormattedReleaseNotes,
     pub asset_name: Option<String>,
     pub asset_download_url: Option<String>,
     pub asset_size: Option<u64>,
@@ -106,6 +107,7 @@ fn to_update_check_dto(res: &UpdateCheckResult) -> UpdateCheckDto {
         release_url,
         release_notes_raw: res.release_notes_raw.clone(),
         release_notes: formatted_notes,
+        release_notes_structured: res.release_notes.clone(),
         asset_name: res.asset_name.clone(),
         asset_download_url: res.asset_download_url.clone(),
         asset_size: res.asset_size,
@@ -916,22 +918,16 @@ pub fn plugin_list_local_files(
 
 // --- In-App Self-Updater Commands ---
 
-fn build_updater(app: &AppHandle) -> Updater {
-    let state = app.state::<AppState>();
-    let data_dir = state.store.data_dir().to_path_buf();
-    let mut cfg = UpdaterConfig::for_app(env!("CARGO_PKG_VERSION"), data_dir);
-    cfg.proxy_fallback_enabled = false;
-    Updater::new(cfg)
-}
-
 #[tauri::command]
 pub async fn updater_check(
     use_proxy: Option<bool>,
     app: AppHandle,
 ) -> Result<UpdateCheckDto, String> {
-    let _ = use_proxy;
-    let updater = build_updater(&app);
-    let check = updater.check().await.map_err(|e| e.to_string())?;
+    let updater = Arc::clone(&app.state::<AppState>().updater);
+    let check = updater
+        .check_with_proxy(use_proxy.unwrap_or(true))
+        .await
+        .map_err(|e| e.to_string())?;
     let dto = to_update_check_dto(&check);
     if let Ok(mut guard) = app.state::<AppState>().last_update_check.lock() {
         *guard = Some(check);
@@ -944,8 +940,8 @@ pub async fn updater_download_and_apply(
     use_proxy: Option<bool>,
     app: AppHandle,
 ) -> Result<UpdateApplyResult, String> {
-    let _ = use_proxy;
-    let updater = build_updater(&app);
+    let updater = Arc::clone(&app.state::<AppState>().updater);
+    let effective_proxy = use_proxy.unwrap_or(true);
     let cached = app
         .state::<AppState>()
         .last_update_check
@@ -955,7 +951,10 @@ pub async fn updater_download_and_apply(
 
     let check = match cached {
         Some(c) if c.update_available => c,
-        _ => updater.check().await.map_err(|e| e.to_string())?,
+        _ => updater
+            .check_with_proxy(effective_proxy)
+            .await
+            .map_err(|e| e.to_string())?,
     };
 
     if !check.update_available {
@@ -971,7 +970,7 @@ pub async fn updater_download_and_apply(
 
     let app_for_progress = app.clone();
     updater
-        .download_and_apply(&check, move |progress| {
+        .download_and_apply_with_proxy(&check, effective_proxy, move |progress| {
             let _ = app_for_progress.emit("updater-progress", &progress);
         })
         .await
@@ -986,7 +985,7 @@ pub async fn updater_download_and_apply(
         applied_at: check.checked_at.clone(),
     };
 
-    // Allow the IPC response to flush before terminating so the detached swapper can proceed.
+    // Allow the IPC response to flush before terminating so the detached helper can proceed.
     let app_for_exit = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(500));
@@ -996,6 +995,18 @@ pub async fn updater_download_and_apply(
     });
 
     Ok(result)
+}
+
+#[tauri::command]
+pub fn updater_cancel(app: AppHandle) -> Result<(), String> {
+    app.state::<AppState>().updater.cancel();
+    Ok(())
+}
+
+#[tauri::command]
+pub fn updater_consume_apply_result(app: AppHandle) -> Result<Option<UpdateApplyResult>, String> {
+    let data_dir = app.state::<AppState>().store.data_dir().to_path_buf();
+    consume_apply_result(&data_dir).map_err(|e| e.to_string())
 }
 
 // --- Tray Commands ---

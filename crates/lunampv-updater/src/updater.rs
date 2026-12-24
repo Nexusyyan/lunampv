@@ -15,10 +15,13 @@ use crate::error::{UpdaterError, UpdaterResult};
 use crate::notes::{FormattedReleaseNotes, parse_release_notes};
 use crate::platform::{
     CHECKSUMS_ASSET_NAME, DEFAULT_PROXY_PREFIXES, GITHUB_API_LATEST_URL, GITHUB_REPO_WEB_PREFIX,
-    UpdateTarget, detect_install_capability, is_allowed_release_url,
+    UpdateTarget, detect_install_capability, detect_system_proxy, is_allowed_release_url,
 };
-use crate::swap::{APPLY_RESULT_FILE_NAME, UpdatePlan, spawn_detached_swap};
-use crate::verify::{DEFAULT_MIN_BINARY_BYTES, ZipLimits, extract_zip_safe, validate_staged_payload};
+use crate::swap::{APPLY_RESULT_FILE_NAME, UpdatePlan, spawn_detached_helper};
+use crate::verify::{
+    DEFAULT_MIN_BINARY_BYTES, MachoArch, PeArch, ZipLimits, extract_zip_safe,
+    validate_macos_app_bundle, validate_pe_binary, validate_staged_payload,
+};
 use crate::version::{is_newer_version, normalize_version};
 
 const API_TIMEOUT_SECS: u64 = 15;
@@ -189,9 +192,20 @@ impl Updater {
         self.cancelled.store(true, Ordering::SeqCst);
     }
 
-    /// Queries GitHub Releases latest endpoint with proxy-resilient fallback and SemVer comparison.
-    /// Treats HTTP 404 cleanly as `no_release_yet: true`.
+    /// Returns `true` if a download/apply operation is currently running.
+    pub fn is_in_progress(&self) -> bool {
+        self.in_progress.load(Ordering::SeqCst)
+    }
+
+    /// Queries GitHub Releases latest endpoint with ordered `system_proxy -> direct` fallback
+    /// and SemVer comparison. Treats HTTP 404 cleanly as `no_release_yet: true`.
     pub async fn check(&self) -> UpdaterResult<UpdateCheckResult> {
+        self.check_with_proxy(true).await
+    }
+
+    /// Queries GitHub Releases latest endpoint, allowing callers to bypass OS system proxy
+    /// when `use_proxy` is `false`.
+    pub async fn check_with_proxy(&self, use_proxy: bool) -> UpdaterResult<UpdateCheckResult> {
         let checked_at = Utc::now().to_rfc3339();
         let capability = self
             .config
@@ -207,7 +221,9 @@ impl Updater {
             ),
         };
 
-        let (status, body) = self.fetch_text_with_fallback(&self.config.api_url, true).await?;
+        let (status, body) = self
+            .fetch_text_with_fallback(&self.config.api_url, true, use_proxy)
+            .await?;
 
         if status == StatusCode::NOT_FOUND {
             return Ok(UpdateCheckResult {
@@ -291,10 +307,25 @@ impl Updater {
     where
         F: Fn(UpdateProgress) + Send + Sync,
     {
+        self.download_and_stage_with_proxy(check, true, on_progress)
+            .await
+    }
+
+    pub async fn download_and_stage_with_proxy<F>(
+        &self,
+        check: &UpdateCheckResult,
+        use_proxy: bool,
+        on_progress: F,
+    ) -> UpdaterResult<StagedUpdate>
+    where
+        F: Fn(UpdateProgress) + Send + Sync,
+    {
         let _guard = ReentrancyGuard::acquire(&self.in_progress)?;
         self.cancelled.store(false, Ordering::SeqCst);
 
-        let result = self.download_and_stage_inner(check, &on_progress).await;
+        let result = self
+            .download_and_stage_inner(check, use_proxy, &on_progress)
+            .await;
         if let Err(ref err) = result {
             on_progress(UpdateProgress {
                 stage: UpdateStage::Failed,
@@ -307,11 +338,25 @@ impl Updater {
         result
     }
 
-    /// Performs `download_and_stage`, writes a detached swap script, and launches it so the
-    /// caller can exit immediately for atomic replacement and relaunch.
+    /// Performs `download_and_stage`, re-verifies the staged executable header, writes an
+    /// `UpdatePlan`, and spawns a detached `--apply-update --plan <path>` helper binary so the
+    /// caller can exit immediately for atomic replacement, automatic rollback, and relaunch.
     pub async fn download_and_apply<F>(
         &self,
         check: &UpdateCheckResult,
+        on_progress: F,
+    ) -> UpdaterResult<PathBuf>
+    where
+        F: Fn(UpdateProgress) + Send + Sync,
+    {
+        self.download_and_apply_with_proxy(check, true, on_progress)
+            .await
+    }
+
+    pub async fn download_and_apply_with_proxy<F>(
+        &self,
+        check: &UpdateCheckResult,
+        use_proxy: bool,
         on_progress: F,
     ) -> UpdaterResult<PathBuf>
     where
@@ -331,7 +376,30 @@ impl Updater {
             UpdaterError::UnsupportedEnvironment("unable to resolve install root".into())
         })?;
 
-        let staged = self.download_and_stage(check, &on_progress).await?;
+        let staged = self
+            .download_and_stage_with_proxy(check, use_proxy, &on_progress)
+            .await?;
+
+        // Re-verify staged executable header immediately before spawning the detached helper.
+        match self.config.target {
+            UpdateTarget::MacosArm64 => validate_macos_app_bundle(
+                &staged.payload_root,
+                MachoArch::Arm64,
+                self.config.min_binary_bytes,
+                self.config.verify_codesign,
+            )?,
+            UpdateTarget::MacosX86_64 => validate_macos_app_bundle(
+                &staged.payload_root,
+                MachoArch::X86_64,
+                self.config.min_binary_bytes,
+                self.config.verify_codesign,
+            )?,
+            UpdateTarget::WindowsX64Portable => validate_pe_binary(
+                &staged.payload_root.join("lunampv.exe"),
+                PeArch::X86_64,
+                self.config.min_binary_bytes,
+            )?,
+        }
 
         on_progress(UpdateProgress {
             stage: UpdateStage::Restarting,
@@ -352,14 +420,17 @@ impl Updater {
             to_version: staged.version,
             to_tag: staged.tag,
             relaunch: true,
+            requires_elevation: cap.requires_elevation,
+            cleanup_dir: Some(staged.staging_dir.clone()),
         };
 
-        spawn_detached_swap(&plan, &staged.staging_dir)
+        spawn_detached_helper(&plan, &staged.staging_dir)
     }
 
     async fn download_and_stage_inner<F>(
         &self,
         check: &UpdateCheckResult,
+        use_proxy: bool,
         on_progress: &F,
     ) -> UpdaterResult<StagedUpdate>
     where
@@ -404,7 +475,9 @@ impl Updater {
                 message: format!("Fetching {CHECKSUMS_ASSET_NAME}..."),
             });
 
-            let (sum_status, sums_text) = self.fetch_text_with_fallback(&checksums_url, false).await?;
+            let (sum_status, sums_text) = self
+                .fetch_text_with_fallback(&checksums_url, false, use_proxy)
+                .await?;
             if !sum_status.is_success() {
                 return Err(UpdaterError::Network(format!(
                     "failed downloading {CHECKSUMS_ASSET_NAME}: HTTP {}",
@@ -415,7 +488,13 @@ impl Updater {
 
             let archive_path = staging_dir.join(&asset_name);
             let total_downloaded = self
-                .download_file_with_fallback(&asset_url, &archive_path, check.asset_size, on_progress)
+                .download_file_with_fallback(
+                    &asset_url,
+                    &archive_path,
+                    check.asset_size,
+                    use_proxy,
+                    on_progress,
+                )
                 .await?;
 
             self.ensure_not_cancelled()?;
@@ -505,7 +584,12 @@ impl Updater {
         urls
     }
 
-    fn build_clients(&self, url: &str, timeout_secs: u64) -> UpdaterResult<Vec<reqwest::Client>> {
+    fn build_clients(
+        &self,
+        url: &str,
+        timeout_secs: u64,
+        use_proxy: bool,
+    ) -> UpdaterResult<Vec<reqwest::Client>> {
         let ua = self.user_agent();
         let direct_client = reqwest::Client::builder()
             .user_agent(&ua)
@@ -516,30 +600,52 @@ impl Updater {
 
         let is_loopback = url::Url::parse(url)
             .ok()
-            .and_then(|u| u.host_str().map(|h| h == "127.0.0.1" || h == "localhost" || h == "::1"))
+            .and_then(|u| {
+                u.host_str()
+                    .map(|h| h == "127.0.0.1" || h == "localhost" || h == "::1")
+            })
             .unwrap_or(false);
-        if is_loopback {
+        if is_loopback || !use_proxy {
             return Ok(vec![direct_client]);
         }
 
-        let env_proxy_client = reqwest::Client::builder()
+        // Ordered outbound fallback chain: system_proxy -> env_proxy -> direct.
+        let mut clients = Vec::new();
+        if let Some(sys_proxy_url) = detect_system_proxy()
+            && let Ok(proxy) = reqwest::Proxy::all(&sys_proxy_url)
+            && let Ok(sys_client) = reqwest::Client::builder()
+                .user_agent(&ua)
+                .proxy(proxy)
+                .timeout(Duration::from_secs(timeout_secs))
+                .build()
+        {
+            clients.push(sys_client);
+        }
+
+        if let Ok(env_proxy_client) = reqwest::Client::builder()
             .user_agent(&ua)
             .timeout(Duration::from_secs(timeout_secs))
             .build()
-            .map_err(|e| UpdaterError::Network(format!("http client error: {e}")))?;
-        Ok(vec![env_proxy_client, direct_client])
+            && clients.is_empty()
+        {
+            clients.push(env_proxy_client);
+        }
+
+        clients.push(direct_client);
+        Ok(clients)
     }
 
     async fn fetch_text_with_fallback(
         &self,
         url: &str,
         is_github_api: bool,
+        use_proxy: bool,
     ) -> UpdaterResult<(StatusCode, String)> {
         let candidates = self.candidate_urls(url);
         let mut last_err = String::from("no outbound transport succeeded");
 
         for candidate in &candidates {
-            let clients = self.build_clients(candidate, API_TIMEOUT_SECS)?;
+            let clients = self.build_clients(candidate, API_TIMEOUT_SECS, use_proxy)?;
             for client in &clients {
                 let mut req = client.get(candidate);
                 if is_github_api {
@@ -572,6 +678,7 @@ impl Updater {
         url: &str,
         dest_path: &Path,
         hint_total: Option<u64>,
+        use_proxy: bool,
         on_progress: &F,
     ) -> UpdaterResult<u64>
     where
@@ -581,7 +688,7 @@ impl Updater {
         let mut last_err = String::from("all download channels failed");
 
         for candidate in &candidates {
-            let clients = self.build_clients(candidate, DOWNLOAD_TIMEOUT_SECS)?;
+            let clients = self.build_clients(candidate, DOWNLOAD_TIMEOUT_SECS, use_proxy)?;
             for client in &clients {
                 self.ensure_not_cancelled()?;
                 let resp = match client.get(candidate).send().await {
@@ -1037,5 +1144,98 @@ mod tests {
             .await
             .expect_err("must reject concurrent download");
         assert!(matches!(err, UpdaterError::AlreadyInProgress));
+    }
+
+    #[tokio::test]
+    async fn cancel_handle_aborts_active_download_cleanly() {
+        let tmp = TempDir::new().expect("tempdir");
+        let pe = synthetic_pe(0x8664, 2048);
+        let zip_bytes = build_zip_bytes(&[("lunampv.exe", &pe)]);
+        let sha = hex::encode(Sha256::digest(&zip_bytes));
+        let asset_name = "LunaMPV-v0.2.0-windows-x64-portable.zip";
+        let sums = format!("{sha}  {asset_name}\n");
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let sums_bytes = sums.into_bytes();
+
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let sums_bytes = sums_bytes.clone();
+                let zip_bytes = zip_bytes.clone();
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    let n = stream.read(&mut buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let path = req
+                        .lines()
+                        .next()
+                        .and_then(|l| l.split_whitespace().nth(1))
+                        .unwrap_or("/");
+                    if path == "/SHA256SUMS.txt" {
+                        let hdr = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            sums_bytes.len()
+                        );
+                        let _ = stream.write_all(hdr.as_bytes()).await;
+                        let _ = stream.write_all(&sums_bytes).await;
+                    } else {
+                        let hdr = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            zip_bytes.len()
+                        );
+                        let _ = stream.write_all(hdr.as_bytes()).await;
+                        // Stream slowly one tiny chunk at a time so cancellation lands deterministically.
+                        for chunk in zip_bytes.chunks(16) {
+                            if stream.write_all(chunk).await.is_err() {
+                                break;
+                            }
+                            let _ = stream.flush().await;
+                            tokio::time::sleep(Duration::from_millis(40)).await;
+                        }
+                    }
+                });
+            }
+        });
+
+        let mut cfg = UpdaterConfig::for_app("0.1.0", tmp.path().to_path_buf());
+        cfg.target = UpdateTarget::WindowsX64Portable;
+        cfg.min_binary_bytes = 512;
+        let updater = Arc::new(Updater::new(cfg));
+
+        let check = UpdateCheckResult {
+            current_version: "0.1.0".into(),
+            latest_version: Some("0.2.0".into()),
+            latest_tag: Some("v0.2.0".into()),
+            update_available: true,
+            no_release_yet: false,
+            release_url: None,
+            release_notes_raw: String::new(),
+            release_notes: FormattedReleaseNotes::default(),
+            asset_name: Some(asset_name.into()),
+            asset_download_url: Some(format!("http://127.0.0.1:{port}/asset.zip")),
+            asset_size: None,
+            checksums_url: Some(format!("http://127.0.0.1:{port}/SHA256SUMS.txt")),
+            in_app_update_supported: true,
+            unsupported_reason: None,
+            checked_at: Utc::now().to_rfc3339(),
+        };
+
+        let canceller = Arc::clone(&updater);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            canceller.cancel();
+        });
+
+        let err = updater
+            .download_and_stage(&check, |_| {})
+            .await
+            .expect_err("cancelled download must fail with Cancelled");
+        assert!(matches!(err, UpdaterError::Cancelled), "got: {err:?}");
+        assert!(!updater.is_in_progress());
+        server.abort();
     }
 }

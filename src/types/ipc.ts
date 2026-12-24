@@ -332,6 +332,17 @@ export interface LocalFileEntry {
   size_bytes: number;
 }
 
+export interface ReleaseNoteSection {
+  heading: string;
+  items: string[];
+}
+
+export interface FormattedReleaseNotes {
+  summary: string | null;
+  sections: ReleaseNoteSection[];
+  has_changelog: boolean;
+}
+
 export interface UpdateCheckResult {
   current_version: string;
   latest_version: string;
@@ -341,6 +352,7 @@ export interface UpdateCheckResult {
   release_url: string;
   release_notes_raw: string;
   release_notes: string;
+  release_notes_structured?: FormattedReleaseNotes;
   asset_name: string | null;
   asset_download_url: string | null;
   asset_size: number | null;

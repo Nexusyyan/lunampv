@@ -14,7 +14,7 @@ use lunampv_core::{
 };
 use lunampv_mpv::MpvController;
 use lunampv_plugin::{PluginHost, WsEvent};
-use lunampv_updater::UpdateCheckResult;
+use lunampv_updater::{UpdateCheckResult, Updater, UpdaterConfig};
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
@@ -89,6 +89,7 @@ pub struct AppState {
     pub mpv: Arc<MpvController>,
     pub plugins: Arc<PluginHost>,
     pub thumbnails: Arc<ThumbnailExtractor>,
+    pub updater: Arc<Updater>,
     pub wid: i64,
     pub overlay_mode: String,
     pub last_update_check: Mutex<Option<UpdateCheckResult>>,
@@ -639,11 +640,16 @@ pub fn run() {
                     .map_err(|e| format!("failed to initialize PluginHost: {e}"))?,
             );
 
+            let updater_cfg =
+                UpdaterConfig::for_app(env!("CARGO_PKG_VERSION"), store.data_dir().to_path_buf());
+            let updater = Arc::new(Updater::new(updater_cfg));
+
             let state = AppState {
                 store,
                 mpv: Arc::new(MpvController::new()),
                 plugins,
                 thumbnails: Arc::new(ThumbnailExtractor::default()),
+                updater,
                 wid: overlay.wid,
                 overlay_mode: overlay.overlay_mode,
                 last_update_check: Mutex::new(None),
@@ -804,6 +810,8 @@ pub fn run() {
             commands::plugin_list_local_files,
             commands::updater_check,
             commands::updater_download_and_apply,
+            commands::updater_cancel,
+            commands::updater_consume_apply_result,
             commands::tray_sync_state,
             commands::tray_hide_popover,
         ])

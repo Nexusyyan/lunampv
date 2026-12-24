@@ -1466,9 +1466,9 @@ export const ipc = {
   },
 
   // updater commands
-  async updaterCheck(): Promise<UpdateCheckResult> {
+  async updaterCheck(useProxy = true): Promise<UpdateCheckResult> {
     if (isTauriRuntime()) {
-      return invoke<UpdateCheckResult>("updater_check");
+      return invoke<UpdateCheckResult>("updater_check", { useProxy });
     }
     return {
       current_version: "0.1.0",
@@ -1479,6 +1479,11 @@ export const ipc = {
       release_url: "https://github.com/Nexusyyan/lunampv/releases/tag/v0.1.0",
       release_notes_raw: "Initial Silver Nocturne desktop release.",
       release_notes: "Initial Silver Nocturne desktop release.",
+      release_notes_structured: {
+        summary: "Initial Silver Nocturne desktop release.",
+        sections: [],
+        has_changelog: true,
+      },
       asset_name: "LunaMPV-v0.1.0-macos-arm64.zip",
       asset_download_url: null,
       asset_size: 28_400_000,
@@ -1489,9 +1494,9 @@ export const ipc = {
     };
   },
 
-  async updaterDownloadAndApply(): Promise<UpdateApplyResult> {
+  async updaterDownloadAndApply(useProxy = true): Promise<UpdateApplyResult> {
     if (isTauriRuntime()) {
-      return invoke<UpdateApplyResult>("updater_download_and_apply");
+      return invoke<UpdateApplyResult>("updater_download_and_apply", { useProxy });
     }
     emitPreviewEvent("updater-progress", {
       stage: "downloading",
@@ -1508,6 +1513,19 @@ export const ipc = {
       error: null,
       applied_at: new Date().toISOString(),
     };
+  },
+
+  async updaterCancel(): Promise<void> {
+    if (isTauriRuntime()) {
+      await invoke("updater_cancel");
+    }
+  },
+
+  async updaterConsumeApplyResult(): Promise<UpdateApplyResult | null> {
+    if (isTauriRuntime()) {
+      return invoke<UpdateApplyResult | null>("updater_consume_apply_result");
+    }
+    return null;
   },
 
   // tray commands

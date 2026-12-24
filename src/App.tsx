@@ -808,6 +808,28 @@ function MainAppWorkspace({
           setStage("cinema");
           await refreshMediaMetadataRef.current();
         }
+        try {
+          const applyRes = await ipc.updaterConsumeApplyResult();
+          if (applyRes) {
+            if (applyRes.success) {
+              showToastRef.current(
+                tRef.current("settings.about.updateAppliedToast", {
+                  version: applyRes.to_version || plat.app_version,
+                }),
+                "success"
+              );
+            } else {
+              showToastRef.current(
+                tRef.current("settings.about.updateFailedToast", {
+                  error: applyRes.error || "Unknown error",
+                }),
+                "danger"
+              );
+            }
+          }
+        } catch {
+          // Ignore non-fatal apply result read error on startup
+        }
       } catch (err) {
         showToastRef.current(
           tRef.current("stage.toastError", {
