@@ -68,8 +68,23 @@ jobs:
               throw new Error(`Invalid release tag: ${tag}`);
             }
             const version = tag.slice(1);
+            const cargo = fs.readFileSync("Cargo.toml", "utf8");
+            const cargoMatch = cargo.match(/^\s*version\s*=\s*"([^"]+)"/m);
+            if (!cargoMatch) throw new Error("Failed to read workspace version from Cargo.toml");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const tauri = JSON.parse(fs.readFileSync("src-tauri/tauri.conf.json", "utf8"));
+            if (cargoMatch[1] !== pkg.version || cargoMatch[1] !== tauri.version) {
+              throw new Error(
+                `Version mismatch: Cargo.toml=${cargoMatch[1]}, package.json=${pkg.version}, tauri.conf.json=${tauri.version}`
+              );
+            }
+            if (process.env.GITHUB_EVENT_NAME === "push" && version !== cargoMatch[1]) {
+              throw new Error(
+                `Release tag ${tag} does not match manifest version ${cargoMatch[1]}`
+              );
+            }
             fs.appendFileSync(process.env.GITHUB_OUTPUT, `tag=${tag}\nversion=${version}\n`);
-            console.log(`Resolved tag=${tag}, version=${version}`);
+            console.log(`Resolved tag=${tag}, version=${version} (manifests aligned: ${cargoMatch[1]})`);
           '
 
   build-macos:
@@ -113,6 +128,7 @@ jobs:
       - name: Run pre-release static and frontend checks
         run: |
           node scripts/check_ascii.mjs --root "."
+          node scripts/check-privacy.mjs --root "."
           pnpm design:lint
           pnpm typecheck
           pnpm test
@@ -140,16 +156,19 @@ jobs:
           cargo clippy --workspace --all-targets -- -D warnings
           cargo test --workspace
 
-      - name: Prepare macOS libmpv runtime
+      - name: Prepare macOS libmpv runtime (fail-closed PR #19011 build)
         run: |
-          if [ -f "scripts/build-macos-libmpv.mjs" ]; then
-            node scripts/build-macos-libmpv.mjs || true
-          fi
+          set -euo pipefail
           if [ ! -f "src-tauri/runtime/macos/libmpv.2.dylib" ]; then
-            brew install mpv
-            mkdir -p src-tauri/runtime/macos
-            cp "$(brew --prefix mpv)/lib/libmpv.2.dylib" src-tauri/runtime/macos/libmpv.2.dylib
+            brew install meson ninja pkg-config ffmpeg libplacebo molten-vk vulkan-loader libass luajit uchardet mujs
+            node scripts/build-macos-libmpv.mjs
           fi
+          if [ ! -s "src-tauri/runtime/macos/libmpv.2.dylib" ]; then
+            echo "ERROR: src-tauri/runtime/macos/libmpv.2.dylib is missing or empty" >&2
+            exit 1
+          fi
+          file src-tauri/runtime/macos/libmpv.2.dylib | grep -q "Mach-O 64-bit dynamically linked shared library"
+          otool -D src-tauri/runtime/macos/libmpv.2.dylib
 
       - name: Package macOS ZIP, ULMO DMG, and relay archive
         run: node scripts/package-macos.mjs --version "${{ needs.meta.outputs.version }}" --out-dir release-artifacts
@@ -235,6 +254,10 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           node scripts/check_ascii.mjs --root "."
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/check-privacy.mjs --root "."
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm design:lint
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           pnpm typecheck
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

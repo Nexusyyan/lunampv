@@ -29,7 +29,7 @@ jobs:
       matrix:
         include:
           - label: macOS arm64
-            os: macos-15
+            os: macos-latest
           - label: Windows x64
             os: windows-latest
     runs-on: ${{ matrix.os }}
@@ -98,6 +98,9 @@ jobs:
       - name: Verify pure 7-bit ASCII source files
         run: node scripts/check_ascii.mjs --root "."
 
+      - name: Verify privacy and secret hygiene
+        run: node scripts/check-privacy.mjs --root "."
+
       - name: Lint DESIGN.md schema and WCAG contrast
         run: pnpm design:lint
 
@@ -131,7 +134,9 @@ jobs:
           '
 
       - name: Rust Clippy (deny warnings)
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: |
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo clippy -p lunampv --no-default-features --features custom-protocol --all-targets -- -D warnings
 
-      - name: Rust workspace tests
+      - name: Rust workspace tests (incl. CLI and MCP contracts)
         run: cargo test --workspace
