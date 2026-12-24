@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import {
@@ -100,10 +100,13 @@ describe("core UI views", () => {
       screen.queryByText("Should not render truncated description on home")
     ).not.toBeInTheDocument();
 
-    // Icon-only Settings button carries macOS shortcut tooltip and titlebar has pl-[92px] breathing room
+    // macOS keeps the titlebar traffic-light-only on the left (no logo/wordmark); Settings carries shortcut tooltip
+    const banner = screen.getByRole("banner");
     const settingsBtn = screen.getByLabelText("Settings");
     expect(settingsBtn).toHaveAttribute("title", "Settings \u2318,");
-    expect(screen.getByRole("banner")).toHaveClass("pl-[92px]");
+    expect(banner).toHaveClass("pl-[92px]", "justify-end");
+    expect(screen.queryByTestId("titlebar-brand")).not.toBeInTheDocument();
+    expect(within(banner).queryByText("LunaMPV")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByText("Sample Film"));
     expect(onOpenFile).toHaveBeenCalledWith("/demo/sample.mkv", 95);
@@ -126,6 +129,28 @@ describe("core UI views", () => {
     );
     expect(screen.queryByTestId("home-plugins-card")).not.toBeInTheDocument();
     expect(screen.getByText("No recent videos")).toBeInTheDocument();
+
+    // Windows frameless titlebar keeps the left-side brand logo/wordmark and window controls
+    rerender(
+      wrap(
+        <LaunchHome
+          platform={WIN_PLATFORM}
+          history={[]}
+          pluginSlots={[]}
+          onPickFile={vi.fn()}
+          onOpenFile={onOpenFile}
+          onOpenUrl={vi.fn()}
+          onClearHistory={vi.fn()}
+          onOpenSettings={vi.fn()}
+          onInvokePluginSlot={vi.fn()}
+        />
+      )
+    );
+    const winBanner = screen.getByRole("banner");
+    expect(winBanner).toHaveClass("pl-4", "justify-between");
+    expect(screen.getByTestId("titlebar-brand")).toBeInTheDocument();
+    expect(within(winBanner).getByText("LunaMPV")).toBeInTheDocument();
+    expect(screen.getByLabelText("Close window")).toBeInTheDocument();
   });
 
   it("renders PlaybackStage with CSS-var drawer offset, accessible seekbar/tabs, boost badge, and active toolbar slot", () => {

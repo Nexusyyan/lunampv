@@ -58,11 +58,11 @@ export function LaunchHome({
   const [showUrlBar, setShowUrlBar] = useState(false);
   const [urlInput, setUrlInput] = useState("");
 
+  const isMac = platform.os === "macos";
   const dragActive = isDragOver || nativeDragOver;
-  const settingsTooltip =
-    platform.os === "macos"
-      ? `${t("titlebar.settings")} \u2318,`
-      : `${t("titlebar.settings")} Ctrl+,`;
+  const settingsTooltip = isMac
+    ? `${t("titlebar.settings")} \u2318,`
+    : `${t("titlebar.settings")} Ctrl+,`;
 
   const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -115,16 +115,21 @@ export function LaunchHome({
       <header
         data-tauri-drag-region
         className={cn(
-          "h-[44px] shrink-0 flex items-center justify-between pr-3 border-b border-[var(--luna-border)]",
-          platform.os === "macos" ? "pl-[92px]" : "pl-4"
+          "h-[44px] shrink-0 flex items-center pr-3 border-b border-[var(--luna-border)]",
+          isMac ? "justify-end pl-[92px]" : "justify-between pl-4"
         )}
       >
-        <div className="flex items-center gap-2 pointer-events-none">
-          <BrandLogo size={18} variant="mono" className="text-[var(--luna-text-primary)]" />
-          <span className="text-[14px] font-semibold tracking-[-0.02em] text-[var(--luna-text-primary)]">
-            {t("app.name")}
-          </span>
-        </div>
+        {!isMac && (
+          <div
+            data-testid="titlebar-brand"
+            className="flex items-center gap-2 pointer-events-none"
+          >
+            <BrandLogo size={18} variant="mono" className="text-[var(--luna-text-primary)]" />
+            <span className="text-[14px] font-semibold tracking-[-0.02em] text-[var(--luna-text-primary)]">
+              {t("app.name")}
+            </span>
+          </div>
+        )}
 
         <div className="flex items-center gap-1" data-tauri-drag-region="false">
           <Button
