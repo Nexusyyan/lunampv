@@ -7,7 +7,7 @@ authors.workspace = true
 description = "Declarative JS/TS plugin host, manifest loader, permission broker, and capability bridges for LunaMPV"
 
 [dependencies]
-base64 = "0.22"
+base64 = "0.23"
 dirs = { workspace = true }
 flate2 = "1"
 futures-util = "0.3"
