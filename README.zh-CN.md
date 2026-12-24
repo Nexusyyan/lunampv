@@ -81,6 +81,67 @@ lunampv/
 | 截图 | `S` | `Ctrl+E` |
 | 侧边抽屉面板 | `I` | `Tab` |
 
+## AI 集成
+
+LunaMPV 采用单二进制三端架构，在桌面 GUI 之外内置结构化 **CLI（`--json`）** 与官方 `rmcp` **MCP 服务端（`lunampv mcp`）**，支持 `--profile <DIR>` / `LUNAMPV_PROFILE` 完全隔离数据与日志，并输出按日轮转、自动脱敏的 JSONL 结构化日志（`<profile>/logs/app.jsonl.YYYY-MM-DD`，支持 `LUNAMPV_LOG` 级别过滤）。
+
+### CLI（`--json`）
+
+所有子命令均在 stdout 输出单条 JSON 信封（`{"ok":true,"data":...}` 或 `{"ok":false,"error":{"code","message","hint"}}`，退出码 `0` 成功 / `1` 领域错误 / `2` 参数错误）：
+
+```bash
+# 诊断、状态快照、日志与脱敏排障包（自动化测试建议使用独立 --profile）
+lunampv --profile /tmp/lunampv-test doctor --json
+lunampv --profile /tmp/lunampv-test status --json
+lunampv --profile /tmp/lunampv-test logs --lines 50 --json
+lunampv --profile /tmp/lunampv-test debug-bundle --out /tmp/lunampv-debug.zip --json
+
+# 设置、历史记录、播放列表、插件与画质实验室查询/安全变更
+lunampv settings get --json
+lunampv settings set --theme dark --dry-run --json
+lunampv history list --limit 10 --json
+lunampv playlist get --json
+lunampv plugins list --json
+lunampv quality-lab shaders --json
+```
+
+### MCP 服务端（`lunampv mcp`）
+
+内置 stdio JSON-RPC MCP 服务端（`lunampv mcp`），暴露 15 个带标准注解的工具（`doctor`、`status`、`tail_logs`、`create_debug_bundle`、`get_settings`、`update_settings`、`list_history`、`clear_history`、`get_playlist`、`add_playlist_items`、`clear_playlist`、`list_plugins`、`set_plugin_enabled`、`uninstall_plugin`、`list_quality_shaders`）；写操作支持 `dry_run` 预览，破坏性操作强制要求 `confirm: true`。
+
+一键打印当前可执行路径对应的客户端配置：
+
+```bash
+lunampv mcp --print-config
+```
+
+**Antigravity（`~/.gemini/config/mcp_config.json`）与 Claude Code（`.mcp.json`）**：
+
+```json
+{
+  "mcpServers": {
+    "lunampv": {
+      "command": "/Applications/LunaMPV.app/Contents/MacOS/lunampv",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+**Claude Code CLI**：
+
+```bash
+claude mcp add lunampv -- /Applications/LunaMPV.app/Contents/MacOS/lunampv mcp
+```
+
+**Codex（`~/.codex/config.toml`）**：
+
+```toml
+[mcp_servers.lunampv]
+command = "/Applications/LunaMPV.app/Contents/MacOS/lunampv"
+args = ["mcp"]
+```
+
 ## 本地开发与源码构建
 
 ### 环境依赖

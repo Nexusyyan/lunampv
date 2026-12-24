@@ -82,6 +82,67 @@ Download prebuilt releases from [GitHub Releases](https://github.com/Nexusyyan/l
 | Screenshot | `S` | `Ctrl+E` |
 | Inspector Drawer | `I` | `Tab` |
 
+## AI Integration
+
+LunaMPV ships a single-binary **AI-First** interface (`lunampv <cmd> --json` and `lunampv mcp`) backed by the same core store and plugin registry as the desktop GUI, with isolated `--profile <DIR>` / `LUNAMPV_PROFILE` support and daily rolling redacted JSONL logs (`<profile>/logs/app.jsonl.YYYY-MM-DD`, filtered via `LUNAMPV_LOG`).
+
+### CLI (`--json`)
+
+Every subcommand returns a single envelope on stdout (`{"ok":true,"data":...}` or `{"ok":false,"error":{"code","message","hint"}}`, exit `0` / `1` / `2`):
+
+```bash
+# Diagnostics and runtime snapshot (isolated profile recommended for automation)
+lunampv --profile /tmp/lunampv-test doctor --json
+lunampv --profile /tmp/lunampv-test status --json
+lunampv --profile /tmp/lunampv-test logs --lines 50 --json
+lunampv --profile /tmp/lunampv-test debug-bundle --out /tmp/lunampv-debug.zip --json
+
+# Settings, history, playlist, plugins, and Quality Lab
+lunampv settings get --json
+lunampv settings set --theme dark --dry-run --json
+lunampv history list --limit 10 --json
+lunampv playlist get --json
+lunampv plugins list --json
+lunampv quality-lab shaders --json
+```
+
+### MCP Server (`lunampv mcp`)
+
+LunaMPV embeds an official `rmcp` stdio MCP server (`lunampv mcp`) exposing 15 annotated tools (`doctor`, `status`, `tail_logs`, `create_debug_bundle`, `get_settings`, `update_settings`, `list_history`, `clear_history`, `get_playlist`, `add_playlist_items`, `clear_playlist`, `list_plugins`, `set_plugin_enabled`, `uninstall_plugin`, `list_quality_shaders`) with `dry_run` previews on mutations and mandatory `confirm: true` on destructive actions.
+
+Print a ready-to-paste client snippet pointing at your installed binary:
+
+```bash
+lunampv mcp --print-config
+```
+
+**Antigravity (`~/.gemini/config/mcp_config.json`) & Claude Code (`.mcp.json`)**:
+
+```json
+{
+  "mcpServers": {
+    "lunampv": {
+      "command": "/Applications/LunaMPV.app/Contents/MacOS/lunampv",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+**Claude Code CLI**:
+
+```bash
+claude mcp add lunampv -- /Applications/LunaMPV.app/Contents/MacOS/lunampv mcp
+```
+
+**Codex (`~/.codex/config.toml`)**:
+
+```toml
+[mcp_servers.lunampv]
+command = "/Applications/LunaMPV.app/Contents/MacOS/lunampv"
+args = ["mcp"]
+```
+
 ## Development & Building from Source
 
 ### Prerequisites

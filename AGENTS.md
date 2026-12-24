@@ -18,11 +18,20 @@
   - `scripts/generate_icons.mjs` -- Reproducible icon, tray glyph, and social preview generator
   - `.github/workflows/{ci,release}.yml` -- Automated CI and idempotent Release
 
+## Agent Interfaces
+
+- **CLI**: `lunampv <command> --json` -> `{"ok":true,"data":...}` / `{"ok":false,"error":{"code","message","hint"}}`; exit `0` ok, `1` domain error, `2` usage. Commands: `doctor`, `status`, `logs --lines N`, `debug-bundle --out <zip>`, `settings get|set`, `history list|clear`, `playlist get|add|clear`, `plugins list|set-enabled|uninstall`, `quality-lab shaders`.
+- **MCP**: `lunampv mcp` (official `rmcp` 3.17 stdio JSON-RPC server; 15 annotated tools with `dry_run` on mutations and `confirm: true` on destructive ops). Print client config: `lunampv mcp --print-config`.
+- **Diagnostics**: `lunampv doctor --json`, `lunampv status --json`, `lunampv logs --lines 100 --json`, `lunampv debug-bundle --out <zip> --json`.
+- **Logs**: `<PROFILE>/logs/app.jsonl.YYYY-MM-DD` (daily rolling JSONL, 14-day retention, secret redaction, `target: "audit"` on mutations, `LUNAMPV_LOG` env filter; WARN+ on stderr only, never stdout).
+- **Isolation**: always pass `--profile <TEMP_DIR>` (or `LUNAMPV_PROFILE`) when testing CLI, MCP, or GUI; never touch the real user profile.
+
 ## Verification Commands
 
 ```bash
-# 1. Pure 7-bit ASCII source audit & DESIGN.md schema/contrast lint
+# 1. Pure 7-bit ASCII source audit, privacy gate & DESIGN.md schema/contrast lint
 node scripts/check_ascii.mjs --root "."
+node scripts/check-privacy.mjs --root "."
 npx -p @google/design.md designmd lint DESIGN.md
 
 # 2. Frontend typecheck, unit tests, and production build
@@ -30,11 +39,19 @@ pnpm typecheck
 pnpm test
 pnpm build
 
-# 3. Rust strict lint and full workspace tests (macOS + Windows cross-check)
+# 3. Rust strict lint and full workspace tests (incl. real-binary CLI & MCP contract tests)
 cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy -p lunampv --no-default-features --features custom-protocol --all-targets -- -D warnings
 cargo test --workspace
 
-# 4. Release builds (macOS .app / Windows standalone portable .exe)
+# 4. Agent-interface smoke run in an isolated profile
+TMP_PROFILE="$(mktemp -d)"
+target/debug/lunampv --profile "$TMP_PROFILE" --json doctor
+target/debug/lunampv --profile "$TMP_PROFILE" --json status
+target/debug/lunampv mcp --print-config
+rm -rf "$TMP_PROFILE"
+
+# 5. Release builds (macOS .app / Windows standalone portable .exe)
 pnpm tauri build --bundles app
 pnpm tauri build --no-bundle --target x86_64-pc-windows-msvc --runner cargo-xwin
 ```
