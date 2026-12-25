@@ -1133,6 +1133,13 @@ export const ipc = {
     };
   },
 
+  async appTakePendingOpenMedia(): Promise<OpenMediaEvent | null> {
+    if (isTauriRuntime()) {
+      return invoke<OpenMediaEvent | null>("app_take_pending_open_media");
+    }
+    return null;
+  },
+
   async appQuit(): Promise<void> {
     if (isTauriRuntime()) {
       await invoke("app_quit");

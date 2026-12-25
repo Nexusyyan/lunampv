@@ -66,6 +66,16 @@ Download prebuilt releases from [GitHub Releases](https://github.com/Nexusyyan/l
 - **Verification**: Check every archive against `SHA256SUMS.txt` published alongside each release.
 - **In-App Updates**: Open **Settings -> Updates & About** inside LunaMPV to check, verify, download, and apply new releases automatically.
 
+## Browser Bookmarklet (`lunampv://` URL Scheme)
+
+LunaMPV registers the `lunampv://` custom URL scheme on both macOS (`CFBundleURLTypes`) and Windows (`HKCU\Software\Classes\lunampv`, with single-instance forwarding) so you can launch playback straight from any browser tab (including automatic `online-danmaku` plugin resolution for Bilibili and YouTube):
+
+```javascript
+javascript:location.href='lunampv://weblink?url='+encodeURIComponent(location.href)
+```
+
+You can copy this script with one click under **Settings -> General -> Browser bookmarklet**. Supported actions: `lunampv://weblink?url=...`, `lunampv://open?url=...`, `lunampv://play?url=...` (with optional `&start=<seconds>&title=<text>`). Only safe network protocols (`http`, `https`, `rtsp`, `rtmp`, `mms`) are accepted from browser deep links.
+
 ## Keyboard Shortcuts
 
 | Action | Modern / IINA (Default) | PotPlayer |

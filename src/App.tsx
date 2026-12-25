@@ -12,6 +12,7 @@ import type {
   ChapterInfo,
   HistoryEntry,
   MpvTelemetry,
+  OpenMediaEvent,
   PlatformInfo,
   PlaylistState,
   PluginCapability,
@@ -25,6 +26,12 @@ import { PlaybackStage } from "./views/PlaybackStage";
 import { PluginLaunchModal } from "./views/PluginLaunchModal";
 import { SettingsModal, type SettingsTabId } from "./views/SettingsModal";
 import { TrayPopover } from "./views/TrayPopover";
+
+const NETWORK_MEDIA_URL_RE = /^(https?|rtsps?|rtmps?|mmsh?):\/\//i;
+
+export function isNetworkMediaUrl(target: string): boolean {
+  return NETWORK_MEDIA_URL_RE.test(target.trim());
+}
 
 const DEFAULT_PLATFORM: PlatformInfo = {
   os: "macos",
@@ -355,6 +362,7 @@ function MainAppWorkspace({
   const openMediaUrlRef = useRef<
     (url: string, startTime?: number, title?: string) => Promise<void>
   >(async () => {});
+  const openExternalMediaRef = useRef<(ev: OpenMediaEvent) => Promise<void>>(async () => {});
 
   const getCanonicalSourceUrl = useCallback((): string | null => {
     const tel = telemetryRef.current;
@@ -629,6 +637,20 @@ function MainAppWorkspace({
   );
   openMediaUrlRef.current = openMediaUrl;
 
+  const openExternalMedia = useCallback(
+    async (ev: OpenMediaEvent) => {
+      const target = ev.path?.trim();
+      if (!target) return;
+      if (isNetworkMediaUrl(target)) {
+        await openMediaUrl(target, ev.start_time, ev.title);
+      } else {
+        await openMediaFile(target, ev.start_time);
+      }
+    },
+    [openMediaFile, openMediaUrl]
+  );
+  openExternalMediaRef.current = openExternalMedia;
+
   const playPlaylistIndex = useCallback(
     async (index: number, announceAutoNext = false) => {
       const current = playlistRef.current;
@@ -801,12 +823,17 @@ function MainAppWorkspace({
         setPlugins(loadedPlugins);
         await runtime.syncPlugins(loadedPlugins);
         await ipc.mpvAttachAndInit();
-        const initialTel = await ipc.mpvGetTelemetry();
-        setTelemetry(initialTel);
-        runtime.publishTelemetry(initialTel);
-        if (!initialTel.idle_active && initialTel.path) {
-          setStage("cinema");
-          await refreshMediaMetadataRef.current();
+        const pendingOpen = await ipc.appTakePendingOpenMedia();
+        if (pendingOpen?.path) {
+          await openExternalMediaRef.current(pendingOpen);
+        } else {
+          const initialTel = await ipc.mpvGetTelemetry();
+          setTelemetry(initialTel);
+          runtime.publishTelemetry(initialTel);
+          if (!initialTel.idle_active && initialTel.path) {
+            setStage("cinema");
+            await refreshMediaMetadataRef.current();
+          }
         }
         try {
           const applyRes = await ipc.updaterConsumeApplyResult();
@@ -842,15 +869,30 @@ function MainAppWorkspace({
     void init();
   }, [runtime, setSettings, setStage]);
 
-  // Subscribe to backend events (app-open-media, tray-action, plugin WS events, native drag-drop)
+  // Stable subscription for external media / lunampv:// deep-link events (never tears down on stage changes)
   useEffect(() => {
-    const unlisteners: (() => void)[] = [];
-
+    let unlisten: (() => void) | null = null;
+    let active = true;
     void ipc.onOpenMedia((ev) => {
       if (ev.path) {
-        void openMediaFile(ev.path);
+        void openExternalMediaRef.current(ev);
       }
-    }).then((u) => unlisteners.push(u));
+    }).then((u) => {
+      if (active) {
+        unlisten = u;
+      } else {
+        u();
+      }
+    });
+    return () => {
+      active = false;
+      if (unlisten) unlisten();
+    };
+  }, []);
+
+  // Subscribe to backend events (tray-action, plugin WS events, native drag-drop)
+  useEffect(() => {
+    const unlisteners: (() => void)[] = [];
 
     void ipc.onTrayAction((ev) => {
       if (ev.action === "open_settings") {

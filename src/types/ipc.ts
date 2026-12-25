@@ -420,4 +420,6 @@ export interface TrayActionEvent {
 
 export interface OpenMediaEvent {
   path: string;
+  start_time?: number;
+  title?: string;
 }

@@ -1,6 +1,7 @@
 //! Tauri v2 IPC command handlers bridging React UI, Plugin SDK v1, libmpv,
 //! persistence, thumbnails, updater, and custom tray popover.
 
+use crate::deeplink::OpenMediaPayload;
 use crate::platform::{self, GlassRect};
 use crate::tray::{self, TrayStateStore, TraySyncState};
 use crate::AppState;
@@ -57,11 +58,6 @@ pub struct UpdateCheckDto {
 #[derive(Debug, Clone, Serialize)]
 pub struct TrayActionPayload {
     pub action: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct OpenMediaPayload {
-    pub path: String,
 }
 
 pub fn format_release_notes_text(notes: &FormattedReleaseNotes) -> String {
@@ -161,11 +157,6 @@ pub async fn mpv_attach_and_init(app: AppHandle) -> Result<MpvInitInfo, String> 
         });
     }
 
-    // Flush any media path received from CLI args or macOS RunEvent::Opened before frontend mounted.
-    if let Some(pending_path) = state.take_pending_open_media() {
-        let _ = app.emit_to("main", "app-open-media", OpenMediaPayload { path: pending_path });
-    }
-
     crate::sync_gui_runtime_status(&app, None);
     Ok(info)
 }
@@ -188,7 +179,7 @@ pub async fn mpv_open_file(
 
     // If opened from tray-popup, notify main window so it transitions into PlaybackStage.
     if window.label() == tray::TRAY_POPUP_LABEL {
-        let _ = app.emit_to("main", "app-open-media", OpenMediaPayload { path });
+        let _ = app.emit_to("main", "app-open-media", OpenMediaPayload::from_path(path));
     }
     Ok(())
 }
@@ -547,6 +538,13 @@ pub fn app_get_platform_info(app: AppHandle) -> PlatformInfoDto {
         },
         supports_backdrop_blur: cfg!(target_os = "macos"),
     }
+}
+
+#[tauri::command]
+pub fn app_take_pending_open_media(app: AppHandle) -> Option<OpenMediaPayload> {
+    let state = app.state::<AppState>();
+    state.mark_frontend_ready();
+    state.take_pending_open_media()
 }
 
 #[tauri::command]

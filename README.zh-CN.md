@@ -65,6 +65,16 @@ lunampv/
   - `LunaMPV-vX.Y.Z-relay-macos-arm64.tar.gz` / `LunaMPV-vX.Y.Z-relay-windows-x64.zip`。
 - **校验与更新**：所有压缩包均可对照同版本 `SHA256SUMS.txt` 校验；已安装用户可在应用内 **设置 -> 更新与关于** 一键检查并升级。
 
+## 浏览器书签唤起（`lunampv://` 协议）
+
+LunaMPV 在 macOS（`CFBundleURLTypes`）与 Windows（`HKCU\Software\Classes\lunampv` + 单实例窗口转发）均注册了 `lunampv://` 自定义协议，可从任意浏览器页面一键唤起播放（自动触发 `online-danmaku` 插件解析 B 站 / YouTube 网页流与弹幕）：
+
+```javascript
+javascript:location.href='lunampv://weblink?url='+encodeURIComponent(location.href)
+```
+
+也可直接在应用内 **设置 -> 常规 -> 浏览器书签唤起** 一键复制脚本后添加到浏览器书签栏。兼容 `lunampv://weblink?url=...`、`lunampv://open?url=...`、`lunampv://play?url=...`（可选 `&start=<秒>&title=<标题>`），出于安全考虑仅放行 `http`/`https`/`rtsp`/`rtmp`/`mms` 网络流协议。
+
 ## 快捷键预设
 
 | 操作 | Modern / IINA（默认） | PotPlayer |

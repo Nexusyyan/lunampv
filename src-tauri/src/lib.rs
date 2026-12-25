@@ -5,6 +5,7 @@
 pub mod agent_core;
 pub mod cli;
 mod commands;
+pub mod deeplink;
 pub mod logging;
 #[cfg(feature = "mcp")]
 pub mod mcp;
@@ -15,8 +16,7 @@ mod tray;
 use agent_core::{RuntimeStatusSnapshot, remove_runtime_status, write_instance_lock, write_runtime_status};
 use chrono::Utc;
 use cli::GuiLaunchOptions;
-#[cfg(target_os = "macos")]
-use commands::OpenMediaPayload;
+use deeplink::OpenMediaPayload;
 use lunampv_core::{
     AppSettings, CoreStore, MAX_WINDOW_HEIGHT, MAX_WINDOW_WIDTH, MIN_WINDOW_HEIGHT,
     MIN_WINDOW_WIDTH, SettingsPatch, resolve_data_dir_with_profile,
@@ -74,7 +74,8 @@ pub struct AppState {
     pub wid: i64,
     pub overlay_mode: String,
     pub last_update_check: Mutex<Option<UpdateCheckResult>>,
-    pending_open_media: Mutex<Option<String>>,
+    pending_open_media: Mutex<Option<OpenMediaPayload>>,
+    frontend_ready: AtomicBool,
     window_bounds_restored: AtomicBool,
     last_window_bounds: Mutex<CachedWindowBounds>,
     bounds_save_seq: AtomicU64,
@@ -83,18 +84,25 @@ pub struct AppState {
 }
 
 impl AppState {
-    #[cfg(target_os = "macos")]
-    pub fn set_pending_open_media(&self, path: String) {
+    pub fn set_pending_open_media(&self, payload: OpenMediaPayload) {
         if let Ok(mut guard) = self.pending_open_media.lock() {
-            *guard = Some(path);
+            *guard = Some(payload);
         }
     }
 
-    pub fn take_pending_open_media(&self) -> Option<String> {
+    pub fn take_pending_open_media(&self) -> Option<OpenMediaPayload> {
         self.pending_open_media
             .lock()
             .ok()
             .and_then(|mut g| g.take())
+    }
+
+    pub fn mark_frontend_ready(&self) {
+        self.frontend_ready.store(true, Ordering::SeqCst);
+    }
+
+    pub fn is_frontend_ready(&self) -> bool {
+        self.frontend_ready.load(Ordering::SeqCst)
     }
 }
 
@@ -162,17 +170,22 @@ fn resolve_bundled_plugin_dirs(app: &AppHandle) -> Vec<PathBuf> {
     dirs_out
 }
 
-#[cfg(target_os = "macos")]
-fn handle_external_media_open(app: &AppHandle, path: String) {
-    if path.trim().is_empty() {
+pub fn handle_external_media_open(app: &AppHandle, raw: String) {
+    let payload = match deeplink::resolve_external_open(&raw) {
+        Ok(resolved) => resolved,
+        Err(reason) => {
+            tracing::warn!(reason = %reason, "rejected external media open request");
+            return;
+        }
+    };
+    let Some(state) = app.try_state::<AppState>() else {
         return;
-    }
-    let state = app.state::<AppState>();
-    if state.mpv.is_initialized() {
+    };
+    if state.is_frontend_ready() {
         tray::show_main_window(app);
-        let _ = app.emit_to("main", "app-open-media", OpenMediaPayload { path });
+        let _ = app.emit_to("main", "app-open-media", payload);
     } else {
-        state.set_pending_open_media(path);
+        state.set_pending_open_media(payload);
     }
 }
 
@@ -583,13 +596,34 @@ pub fn run_gui(opts: GuiLaunchOptions) {
     let profile_dir = resolve_data_dir_with_profile(opts.profile.as_deref());
     let _log_guard = logging::init_logging(&profile_dir.join("logs"));
     let _ = std::fs::create_dir_all(&profile_dir);
+
+    if platform::try_forward_to_running_instance(&profile_dir, opts.initial_media_path.as_deref()) {
+        tracing::info!("forwarded launch target to existing LunaMPV instance");
+        return;
+    }
+
+    if opts.profile.is_none() {
+        platform::register_url_protocol_if_supported();
+    }
+
+    let initial_open_media = opts.initial_media_path.as_deref().and_then(|raw| {
+        match deeplink::resolve_external_open(raw) {
+            Ok(payload) => Some(payload),
+            Err(reason) => {
+                tracing::warn!(reason = %reason, "ignored invalid initial open target");
+                None
+            }
+        }
+    });
+
     write_instance_lock(&profile_dir);
+    let profile_dir_for_setup = profile_dir.clone();
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
             let store = Arc::new(
-                CoreStore::open(&profile_dir)
+                CoreStore::open(&profile_dir_for_setup)
                     .map_err(|e| format!("failed to open LunaMPV CoreStore: {e}"))?,
             );
             let settings = match store.settings() {
@@ -672,7 +706,8 @@ pub fn run_gui(opts: GuiLaunchOptions) {
                 wid: overlay.wid,
                 overlay_mode: overlay.overlay_mode,
                 last_update_check: Mutex::new(None),
-                pending_open_media: Mutex::new(opts.initial_media_path.clone()),
+                pending_open_media: Mutex::new(initial_open_media),
+                frontend_ready: AtomicBool::new(false),
                 window_bounds_restored: AtomicBool::new(false),
                 last_window_bounds: Mutex::new(initial_bounds),
                 bounds_save_seq: AtomicU64::new(0),
@@ -681,6 +716,7 @@ pub fn run_gui(opts: GuiLaunchOptions) {
             };
             app.manage(state);
 
+            platform::start_single_instance_listener(app.handle().clone(), &profile_dir_for_setup);
             tray::setup_tray(app.handle())?;
 
             let _ = window.show();
@@ -797,6 +833,7 @@ pub fn run_gui(opts: GuiLaunchOptions) {
             commands::app_pick_subtitle_file,
             commands::app_pick_plugin_archive,
             commands::app_get_platform_info,
+            commands::app_take_pending_open_media,
             commands::app_quit,
             commands::settings_get,
             commands::settings_update,

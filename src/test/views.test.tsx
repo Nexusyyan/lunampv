@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { App } from "../App";
+import { App, isNetworkMediaUrl } from "../App";
 import {
   MediaInfoOverlay,
   formatShortAudioCodec,
@@ -16,7 +16,7 @@ import type { PlatformInfo, PluginRecord } from "../types/ipc";
 import type { RegisteredPluginSlot } from "../types/plugin";
 import { LaunchHome } from "../views/LaunchHome";
 import { PlaybackStage } from "../views/PlaybackStage";
-import { SettingsModal } from "../views/SettingsModal";
+import { BROWSER_BOOKMARKLET_CODE, SettingsModal } from "../views/SettingsModal";
 import { TrayPopover } from "../views/TrayPopover";
 
 const MAC_PLATFORM: PlatformInfo = {
@@ -857,5 +857,117 @@ describe("core UI views", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
 
     statsSpy.mockRestore();
+  });
+
+  it("exposes browser bookmarklet copy control in Settings General tab", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    const onShowToast = vi.fn();
+
+    render(
+      wrap(
+        <SettingsModal
+          open={true}
+          initialTab="general"
+          settings={DEFAULT_SETTINGS}
+          platform={MAC_PLATFORM}
+          plugins={[]}
+          pluginErrors={{}}
+          settingsSlots={[]}
+          onClose={vi.fn()}
+          onUpdateSettings={vi.fn()}
+          onTogglePlugin={vi.fn()}
+          onTogglePluginCapability={vi.fn()}
+          onInstallPlugin={vi.fn()}
+          onUninstallPlugin={vi.fn()}
+          onShowToast={onShowToast}
+        />
+      )
+    );
+
+    expect(screen.getByText(BROWSER_BOOKMARKLET_CODE)).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("copy-bookmarklet-btn"));
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(writeText).toHaveBeenCalledWith(BROWSER_BOOKMARKLET_CODE);
+    expect(onShowToast).toHaveBeenCalledWith(
+      "Bookmarklet copied. Paste it as a browser bookmark URL.",
+      "success"
+    );
+  });
+
+  it("routes cold-start and hot lunampv:// network URLs through openMediaUrl and local files through openMediaFile", async () => {
+    expect(isNetworkMediaUrl("https://www.bilibili.com/video/BV1xx411c7mD")).toBe(true);
+    expect(isNetworkMediaUrl("rtsp://10.0.0.5:8554/stream")).toBe(true);
+    expect(isNetworkMediaUrl("/Users/demo/movie.mkv")).toBe(false);
+    expect(isNetworkMediaUrl("C:\\Videos\\demo.mp4")).toBe(false);
+
+    let openMediaHandler:
+      | ((payload: { path: string; start_time?: number; title?: string }) => void)
+      | null = null;
+    const onOpenMediaSpy = vi.spyOn(ipc, "onOpenMedia").mockImplementation(async (cb) => {
+      openMediaHandler = cb;
+      return () => {
+        openMediaHandler = null;
+      };
+    });
+    const pendingSpy = vi.spyOn(ipc, "appTakePendingOpenMedia").mockResolvedValue({
+      path: "https://cdn.example.com/stream.m3u8",
+      start_time: 42,
+      title: "Live Feed",
+    });
+    const openUrlSpy = vi.spyOn(ipc, "mpvOpenUrl").mockResolvedValue(undefined);
+    const openFileSpy = vi.spyOn(ipc, "mpvOpenFile").mockResolvedValue(undefined);
+
+    render(<App />);
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    });
+
+    expect(pendingSpy).toHaveBeenCalledTimes(1);
+    expect(openUrlSpy).toHaveBeenCalledWith(
+      "https://cdn.example.com/stream.m3u8",
+      undefined,
+      undefined,
+      "Live Feed",
+      42
+    );
+    expect(openFileSpy).not.toHaveBeenCalled();
+
+    // Hot local file open routes to mpvOpenFile while hot HTTP URL routes to mpvOpenUrl.
+    expect(openMediaHandler).not.toBeNull();
+    await act(async () => {
+      openMediaHandler?.({ path: "/demo/local_episode.mkv", start_time: 10 });
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    expect(openFileSpy).toHaveBeenCalledWith("/demo/local_episode.mkv", 10);
+
+    await act(async () => {
+      openMediaHandler?.({
+        path: "https://cdn.example.com/second.mp4",
+        start_time: 5,
+        title: "Second Clip",
+      });
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    expect(openUrlSpy).toHaveBeenCalledWith(
+      "https://cdn.example.com/second.mp4",
+      undefined,
+      undefined,
+      "Second Clip",
+      5
+    );
+
+    onOpenMediaSpy.mockRestore();
+    pendingSpy.mockRestore();
+    openUrlSpy.mockRestore();
+    openFileSpy.mockRestore();
   });
 });

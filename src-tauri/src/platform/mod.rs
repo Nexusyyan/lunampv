@@ -1,8 +1,9 @@
 //! Platform-specific native video host, glass backdrop, and OS theme integration.
 
 use serde::{Deserialize, Serialize};
+use std::path::Path;
 use tauri::window::Color;
-use tauri::WebviewWindow;
+use tauri::{AppHandle, WebviewWindow};
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -170,6 +171,36 @@ pub fn cleanup_overlay() {
     #[cfg(target_os = "windows")]
     {
         windows::cleanup_overlay();
+    }
+}
+
+pub fn register_url_protocol_if_supported() {
+    #[cfg(target_os = "windows")]
+    {
+        windows::register_url_protocol_current_user();
+    }
+}
+
+pub fn try_forward_to_running_instance(profile_dir: &Path, raw_media: Option<&str>) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        windows::try_forward_to_running_instance(profile_dir, raw_media)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (profile_dir, raw_media);
+        false
+    }
+}
+
+pub fn start_single_instance_listener(app: AppHandle, profile_dir: &Path) {
+    #[cfg(target_os = "windows")]
+    {
+        windows::start_single_instance_listener(app, profile_dir);
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (app, profile_dir);
     }
 }
 

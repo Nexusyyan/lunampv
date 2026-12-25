@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  Check,
   CheckCircle2,
   ChevronRight,
+  Copy,
   Download,
   ExternalLink,
   FolderArchive,
@@ -64,6 +66,9 @@ export type SettingsTabId = CoreSettingsTabId | `plugin:${string}`;
 
 const NATIVE_ZH_LABEL = "\u7b80\u4f53\u4e2d\u6587";
 
+export const BROWSER_BOOKMARKLET_CODE =
+  "javascript:location.href='lunampv://weblink?url='+encodeURIComponent(location.href)";
+
 interface SettingsModalProps {
   open: boolean;
   initialTab: SettingsTabId;
@@ -105,6 +110,8 @@ export function SettingsModal({
     settings.custom_mpv_options.join("\n")
   );
   const [screenshotDirText, setScreenshotDirText] = useState(settings.screenshot_dir ?? "");
+  const [copiedBookmarklet, setCopiedBookmarklet] = useState(false);
+  const copiedTimerRef = useRef<number | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [applyingUpdate, setApplyingUpdate] = useState(false);
   const [updateCheck, setUpdateCheck] = useState<UpdateCheckResult | null>(null);
@@ -188,6 +195,37 @@ export function SettingsModal({
       dialog.removeEventListener("pointerup", onPointerUp);
     };
   }, [onClose]);
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCopyBookmarklet = () => {
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      void navigator.clipboard
+        .writeText(BROWSER_BOOKMARKLET_CODE)
+        .then(() => {
+          setCopiedBookmarklet(true);
+          if (copiedTimerRef.current !== null) {
+            window.clearTimeout(copiedTimerRef.current);
+          }
+          copiedTimerRef.current = window.setTimeout(() => {
+            setCopiedBookmarklet(false);
+            copiedTimerRef.current = null;
+          }, 1800);
+          onShowToast(t("settings.general.bookmarkletCopiedToast"), "success");
+        })
+        .catch(() => {
+          onShowToast(t("stage.toastCopyFailed"), "warning");
+        });
+    } else {
+      onShowToast(t("stage.toastCopyFailed"), "warning");
+    }
+  };
 
   // Listen to updater progress events while modal is mounted
   useEffect(() => {
@@ -590,6 +628,32 @@ export function SettingsModal({
                       {t("common.save")}
                     </Button>
                   </div>
+                </div>
+              </SettingsGroup>
+
+              <SettingsGroup>
+                <SettingRow title={t("settings.general.browserBookmarklet")}>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={handleCopyBookmarklet}
+                    data-testid="copy-bookmarklet-btn"
+                  >
+                    {copiedBookmarklet ? <Check size={13} /> : <Copy size={13} />}
+                    <span>
+                      {copiedBookmarklet
+                        ? t("settings.general.bookmarkletCopied")
+                        : t("settings.general.copyBookmarklet")}
+                    </span>
+                  </Button>
+                </SettingRow>
+                <div className="px-3.5 py-2.5 flex flex-col gap-1.5">
+                  <div className="text-[12px] text-[var(--luna-text-muted)]">
+                    {t("settings.general.browserBookmarkletDesc")}
+                  </div>
+                  <code className="block px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--luna-surface)] border border-[var(--luna-border)] luna-telemetry text-[11.5px] text-[var(--luna-text-secondary)] truncate select-all">
+                    {BROWSER_BOOKMARKLET_CODE}
+                  </code>
                 </div>
               </SettingsGroup>
             </div>
