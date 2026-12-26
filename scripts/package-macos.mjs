@@ -164,6 +164,31 @@ function resolveSigningIdentity(explicitIdentity) {
   return "-";
 }
 
+function createUlmoDmg(volname, srcDir, dmgPath) {
+  const maxAttempts = 3;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    fs.rmSync(dmgPath, { force: true });
+    try {
+      run("hdiutil", [
+        "create",
+        "-volname",
+        volname,
+        "-srcfolder",
+        srcDir,
+        "-ov",
+        "-format",
+        "ULMO",
+        dmgPath,
+      ]);
+      return;
+    } catch (err) {
+      if (attempt === maxAttempts) throw err;
+      console.warn(`[package-macos] hdiutil create attempt ${attempt} failed; retrying in 2s...`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000);
+    }
+  }
+}
+
 function sha256File(filePath) {
   const hash = crypto.createHash("sha256");
   hash.update(fs.readFileSync(filePath));
@@ -240,10 +265,21 @@ function main() {
   verifyExportsOnlyMain(mainBin);
 
   // 4. Sign dylib and bundle, then verify strictly
-  const identity = resolveSigningIdentity(opts.identity);
-  run("codesign", ["--force", "--sign", identity, libmpvDst]);
-  run("codesign", ["--force", "--deep", "--sign", identity, appBundle]);
-  run("codesign", ["--verify", "--deep", "--strict", "--verbose=2", appBundle]);
+  const localSignScript = path.join(ROOT, "scripts", "sign_macos_local.sh");
+  const defaultP12 = path.join(
+    os.homedir(),
+    ".config",
+    "nexusyyan-codesign",
+    "nexusyyan-codesign.p12",
+  );
+  if (!opts.identity && fs.existsSync(defaultP12) && fs.existsSync(localSignScript)) {
+    run("bash", [localSignScript, appBundle]);
+  } else {
+    const identity = resolveSigningIdentity(opts.identity);
+    run("codesign", ["--force", "--sign", identity, libmpvDst]);
+    run("codesign", ["--force", "--deep", "--sign", identity, appBundle]);
+    run("codesign", ["--verify", "--deep", "--strict", "--verbose=2", appBundle]);
+  }
 
   // 5. Create ZIP (for in-app self-update) and ULMO DMG (for manual install)
   fs.mkdirSync(opts.outDir, { recursive: true });
@@ -259,17 +295,7 @@ function main() {
     const stagedApp = path.join(tmpStage, "LunaMPV.app");
     run("ditto", [appBundle, stagedApp]);
     fs.symlinkSync("/Applications", path.join(tmpStage, "Applications"));
-    run("hdiutil", [
-      "create",
-      "-volname",
-      "LunaMPV",
-      "-srcfolder",
-      tmpStage,
-      "-ov",
-      "-format",
-      "ULMO",
-      dmgPath,
-    ]);
+    createUlmoDmg("LunaMPV", tmpStage, dmgPath);
   } finally {
     fs.rmSync(tmpStage, { recursive: true, force: true });
   }

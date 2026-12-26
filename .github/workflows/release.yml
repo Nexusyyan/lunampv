@@ -20,6 +20,16 @@ on:
         required: false
         type: boolean
         default: false
+      skip_macos:
+        description: 'Skip hosted macOS build (Plan B hybrid: build & upload macOS locally)'
+        required: false
+        type: boolean
+        default: false
+      draft:
+        description: 'Publish GitHub Release as Draft (forced true when skip_macos=true)'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -90,6 +100,7 @@ jobs:
   build-macos:
     name: Build macOS arm64 Release
     needs: meta
+    if: ${{ inputs.skip_macos != true }}
     runs-on: macos-latest
     steps:
       - name: Checkout repository
@@ -315,6 +326,7 @@ jobs:
   publish:
     name: Publish Unified GitHub Release
     needs: [meta, build-macos, build-windows]
+    if: ${{ always() && !cancelled() && needs.meta.result == 'success' && needs.build-windows.result == 'success' && (needs.build-macos.result == 'success' || needs.build-macos.result == 'skipped') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout full Git history
@@ -440,7 +452,9 @@ jobs:
               "",
               "| Asset | SHA-256 |",
               "| --- | --- |",
+              "<!-- HYBRID_SHA256_TABLE_START -->",
               ...hashes.map((h) => `| \`${h.name}\` | \`${h.digest}\` |`),
+              "<!-- HYBRID_SHA256_TABLE_END -->",
               "",
               "> Verify every download against `SHA256SUMS.txt`. Existing LunaMPV installations can also update directly via **Settings -> Updates & About**.",
               ""
@@ -461,6 +475,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.meta.outputs.tag }}
+          IS_DRAFT: ${{ inputs.draft == true || inputs.skip_macos == true }}
         run: |
           set -euo pipefail
           TAG="${RELEASE_TAG}"
@@ -470,8 +485,11 @@ jobs:
             gh release upload "${TAG}" "${FILES[@]}" --clobber
             gh release edit "${TAG}" --title "LunaMPV ${TAG}" --notes-file release-notes.md
           else
-            echo "Creating GitHub Release ${TAG}..."
+            echo "Creating GitHub Release ${TAG} (draft=${IS_DRAFT})..."
             ARGS=(release create "${TAG}" "${FILES[@]}" --title "LunaMPV ${TAG}" --notes-file release-notes.md --target "${GITHUB_SHA}")
+            if [[ "${IS_DRAFT}" == "true" ]]; then
+              ARGS+=(--draft)
+            fi
             if [[ "${TAG}" == *-* ]]; then
               ARGS+=(--prerelease)
             fi
