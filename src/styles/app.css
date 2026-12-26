@@ -92,6 +92,8 @@ body,
   padding: 0;
   width: 100%;
   height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
   font-family: var(--font-body);
   font-size: var(--text-body);
   line-height: var(--leading-body);
@@ -472,6 +474,7 @@ input[type="range"].luna-range::-moz-range-thumb {
 
 .luna-scroll {
   scrollbar-width: thin;
+  overscroll-behavior: contain;
 }
 
 /* Reusable plugin styling helpers inheriting Silver Nocturne tokens */

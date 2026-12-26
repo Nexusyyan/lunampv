@@ -440,6 +440,8 @@ const PLUGIN_CSS = `
   gap: 5px;
   max-height: 136px;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
 .wt-member {
   display: flex;
@@ -496,6 +498,8 @@ const PLUGIN_CSS = `
   gap: 5px;
   max-height: 132px;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
   padding: 8px 9px;
   border-radius: 9px;
   background: var(--wt-input-bg);

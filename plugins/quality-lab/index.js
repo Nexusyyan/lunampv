@@ -614,6 +614,8 @@ const PLUGIN_CSS = `
   gap: 4px;
   max-height: 150px;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
 .ql-list-item {
   display: flex;

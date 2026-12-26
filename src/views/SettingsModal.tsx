@@ -1258,7 +1258,7 @@ function StructuredReleaseNotesView({
   const structured = check.release_notes_structured;
   if (structured && structured.has_changelog) {
     return (
-      <div className="max-h-44 overflow-y-auto pr-1 flex flex-col gap-2 text-[12px] text-[var(--luna-text-secondary)]">
+      <div className="max-h-44 overflow-y-auto luna-scroll pr-1 flex flex-col gap-2 text-[12px] text-[var(--luna-text-secondary)]">
         {structured.summary && <p className="m-0">{renderInlineMarkdown(structured.summary)}</p>}
         {structured.sections.map((section) => (
           <div key={section.heading} className="flex flex-col gap-1">
@@ -1277,7 +1277,7 @@ function StructuredReleaseNotesView({
   }
   if (check.release_notes) {
     return (
-      <div className="max-h-44 overflow-y-auto pr-1 text-[12px] text-[var(--luna-text-secondary)] whitespace-pre-line">
+      <div className="max-h-44 overflow-y-auto luna-scroll pr-1 text-[12px] text-[var(--luna-text-secondary)] whitespace-pre-line">
         {check.release_notes}
       </div>
     );

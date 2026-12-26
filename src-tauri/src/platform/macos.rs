@@ -3,6 +3,7 @@
 
 use super::{GlassRect, OverlaySetupResult};
 use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, Bool};
 use objc2::MainThreadMarker;
 use objc2_app_kit::{
     NSAutoresizingMaskOptions, NSColor, NSView, NSVisualEffectBlendingMode,
@@ -101,12 +102,43 @@ pub fn setup_video_host(window: &WebviewWindow) -> Result<OverlaySetupResult, St
     ns_window.setBackgroundColor(Some(&bg));
     ns_window.setHasShadow(true);
     ns_window.invalidateShadow();
+    disable_webview_rubber_banding(window);
 
     Ok(OverlaySetupResult {
         wid,
         overlay_mode: "macos-subview".to_string(),
         native_glass_supported: true,
     })
+}
+
+/// Disables native macOS WKWebView root viewport rubber-banding and always-bounce
+/// so trackpad overscroll gestures cannot pull the HTML HUD layer out of alignment
+/// with native NSWindow traffic lights or the underlying libmpv video host view.
+pub fn disable_webview_rubber_banding(window: &WebviewWindow) {
+    let _ = window.with_webview(|platform_webview| {
+        let raw = platform_webview.inner();
+        if raw.is_null() {
+            return;
+        }
+        unsafe {
+            let wv = &*(raw as *const AnyObject);
+            let sel_vert = objc2::sel!(_setAlwaysBounceVertical:);
+            let responds_vert: Bool = objc2::msg_send![wv, respondsToSelector: sel_vert];
+            if responds_vert.as_bool() {
+                let _: () = objc2::msg_send![wv, _setAlwaysBounceVertical: Bool::NO];
+            }
+            let sel_horiz = objc2::sel!(_setAlwaysBounceHorizontal:);
+            let responds_horiz: Bool = objc2::msg_send![wv, respondsToSelector: sel_horiz];
+            if responds_horiz.as_bool() {
+                let _: () = objc2::msg_send![wv, _setAlwaysBounceHorizontal: Bool::NO];
+            }
+            let sel_rubber = objc2::sel!(_setRubberBandingEnabled:);
+            let responds_rubber: Bool = objc2::msg_send![wv, respondsToSelector: sel_rubber];
+            if responds_rubber.as_bool() {
+                let _: () = objc2::msg_send![wv, _setRubberBandingEnabled: 0usize];
+            }
+        }
+    });
 }
 
 pub fn invalidate_shadow(window: &WebviewWindow) {
@@ -201,6 +233,7 @@ pub fn is_system_dark_mode() -> bool {
 }
 
 pub fn set_tray_window_background(window: &WebviewWindow, is_dark: bool) {
+    disable_webview_rubber_banding(window);
     let win = window.clone();
     let _ = window.run_on_main_thread(move || {
         let Ok(ns_window_raw) = win.ns_window() else {
