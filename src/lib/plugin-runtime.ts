@@ -6,6 +6,7 @@ import {
   createIsolatedGlobalProxy,
 } from "./plugin-sandbox";
 import type {
+  HistoryEntry,
   Locale,
   MpvTelemetry,
   PluginCapability,
@@ -17,6 +18,7 @@ import type {
 } from "../types/ipc";
 import type {
   LunaPluginContext,
+  PluginActiveSession,
   PluginModuleExports,
   PluginSlotDescriptor,
   PluginTrayStatus,
@@ -36,8 +38,13 @@ export interface PluginRuntimeHostCallbacks {
   onShowToast: (message: string, tone: ToastTone) => void;
   onOpenDrawerTab: (slotId: string) => void;
   onCloseDrawer: () => void;
+  onOpenWorkspace?: (slotId: string) => void;
+  onCloseWorkspace?: () => void;
   onMediaOpened?: (meta?: PluginMediaOpenedMeta) => void;
   onOpenMedia?: (url: string, options?: { startTime?: number; title?: string }) => Promise<void>;
+  onOpenLocalFile?: (path: string, startTime?: number) => Promise<void>;
+  onPickMediaFile?: () => Promise<string | null>;
+  onGetRecentHistory?: () => Promise<HistoryEntry[]>;
   getCanonicalSourceUrl?: () => string | null;
 }
 
@@ -207,6 +214,7 @@ export class PluginRuntime {
   private loaded = new Map<string, LoadedPluginHandle>();
   private slots = new Map<string, RegisteredPluginSlot>();
   private trayStatuses = new Map<string, PluginTrayStatus>();
+  private activeSessions = new Map<string, PluginActiveSession>();
   private errors = new Map<string, string>();
 
   private localeListeners = new Set<(locale: Locale) => void>();
@@ -339,6 +347,19 @@ export class PluginRuntime {
 
   public getActiveTrayStatus(): string | null {
     return this.getActiveTrayStatusInfo()?.text ?? null;
+  }
+
+  public getActiveSessions(): PluginActiveSession[] {
+    return Array.from(this.activeSessions.values());
+  }
+
+  public getActiveSessionForPlugin(pluginId: string): PluginActiveSession | null {
+    return this.activeSessions.get(pluginId) ?? null;
+  }
+
+  public getPrimaryActiveSession(): PluginActiveSession | null {
+    const first = this.activeSessions.values().next();
+    return first.done ? null : first.value;
   }
 
   public getActiveTrayStatusInfo(): { text: string; icon?: string } | null {
@@ -511,6 +532,7 @@ export class PluginRuntime {
         }
       }
       this.trayStatuses.delete(record.id);
+      this.activeSessions.delete(record.id);
       const msg = err instanceof Error ? err.message : String(err);
       this.errors.set(record.id, msg);
     }
@@ -557,6 +579,7 @@ export class PluginRuntime {
       }
     }
     this.trayStatuses.delete(pluginId);
+    this.activeSessions.delete(pluginId);
     this.loaded.delete(pluginId);
     this.notifyState();
   }
@@ -655,6 +678,29 @@ export class PluginRuntime {
           sourceUrl: url,
           title: options?.title,
         });
+      },
+      openLocalFile: async (path: string, startTime?: number) => {
+        requireCapability("mpv");
+        if (runtime.callbacks.onOpenLocalFile) {
+          await runtime.callbacks.onOpenLocalFile(path, startTime);
+          return;
+        }
+        await ipc.mpvOpenFile(path, startTime);
+        runtime.callbacks.onMediaOpened?.({ streamPath: path });
+      },
+      pickMediaFile: async () => {
+        requireCapability("mpv");
+        if (runtime.callbacks.onPickMediaFile) {
+          return runtime.callbacks.onPickMediaFile();
+        }
+        return ipc.appPickMediaFile();
+      },
+      getRecentHistory: async () => {
+        requireCapability("mpv");
+        if (runtime.callbacks.onGetRecentHistory) {
+          return runtime.callbacks.onGetRecentHistory();
+        }
+        return ipc.historyList();
       },
       getCanonicalSourceUrl: () => {
         requireCapability("mpv");
@@ -799,6 +845,31 @@ export class PluginRuntime {
       },
       closeDrawer: () => {
         runtime.callbacks.onCloseDrawer();
+      },
+      openWorkspace: (slotId: string) => {
+        if (runtime.callbacks.onOpenWorkspace) {
+          runtime.callbacks.onOpenWorkspace(slotId);
+        } else {
+          runtime.callbacks.onOpenDrawerTab(slotId);
+        }
+      },
+      closeWorkspace: () => {
+        runtime.callbacks.onCloseWorkspace?.();
+      },
+      setActiveSession: (session: Omit<PluginActiveSession, "pluginId"> | null) => {
+        if (!session || !session.slotId.trim()) {
+          runtime.activeSessions.delete(pluginId);
+        } else {
+          runtime.activeSessions.set(pluginId, {
+            pluginId,
+            slotId: session.slotId,
+            title: session.title,
+            detail: session.detail,
+            icon: session.icon ?? runtime.resolvePluginIcon(pluginId),
+            active: session.active ?? true,
+          });
+        }
+        runtime.notifyState();
       },
       setTrayStatus: (status: string | { text: string; active?: boolean } | null) => {
         const text = typeof status === "string" ? status : status?.text ?? "";

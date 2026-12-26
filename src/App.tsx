@@ -24,8 +24,11 @@ import type { RegisteredPluginSlot, ToastTone } from "./types/plugin";
 import { LaunchHome } from "./views/LaunchHome";
 import { PlaybackStage } from "./views/PlaybackStage";
 import { PluginLaunchModal } from "./views/PluginLaunchModal";
+import { PluginWorkspaceView } from "./views/PluginWorkspaceView";
 import { SettingsModal, type SettingsTabId } from "./views/SettingsModal";
 import { TrayPopover } from "./views/TrayPopover";
+
+type AppStage = "home" | "workspace" | "cinema";
 
 const NETWORK_MEDIA_URL_RE = /^(https?|rtsps?|rtmps?|mmsh?):\/\//i;
 
@@ -64,6 +67,7 @@ function getInitialQueryState() {
     return {
       isTray: false,
       demoCinema: false,
+      demoRoom: false,
       openSettings: false,
       settingsTab: "general" as SettingsTabId,
       drawerTab: null as string | null,
@@ -71,9 +75,11 @@ function getInitialQueryState() {
   }
   const params = new URLSearchParams(window.location.search);
   const view = params.get("view");
+  const demo = params.get("demo");
   return {
     isTray: view === "tray",
-    demoCinema: params.get("demo") === "cinema",
+    demoCinema: demo === "cinema",
+    demoRoom: demo === "room" || demo === "room-guest",
     openSettings: view === "settings",
     settingsTab: parseSettingsTabParam(params.get("tab")),
     drawerTab: params.get("drawer"),
@@ -84,7 +90,7 @@ function MainAppShell() {
   const initialQuery = useMemo(() => getInitialQueryState(), []);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [nativeOsTheme, setNativeOsTheme] = useState<"light" | "dark" | null>(null);
-  const [stage, setStage] = useState<"home" | "cinema">(
+  const [stage, setStage] = useState<AppStage>(
     initialQuery.demoCinema ? "cinema" : "home"
   );
 
@@ -160,8 +166,8 @@ function MainAppShell() {
 interface MainAppWorkspaceProps {
   settings: AppSettings;
   setSettings: React.Dispatch<React.SetStateAction<AppSettings>>;
-  stage: "home" | "cinema";
-  setStage: React.Dispatch<React.SetStateAction<"home" | "cinema">>;
+  stage: AppStage;
+  setStage: React.Dispatch<React.SetStateAction<AppStage>>;
   initialSettingsOpen: boolean;
   initialSettingsTab: SettingsTabId;
   initialDrawerTab: string | null;
@@ -196,6 +202,7 @@ function MainAppWorkspace({
   const [settingsOpen, setSettingsOpen] = useState(initialSettingsOpen);
   const [settingsTab, setSettingsTab] = useState<SettingsTabId>(initialSettingsTab);
   const [homePluginSlotId, setHomePluginSlotId] = useState<string | null>(null);
+  const [activeWorkspaceSlotId, setActiveWorkspaceSlotId] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(Boolean(initialDrawerTab));
   const [activeDrawerTab, setActiveDrawerTab] = useState<string>(initialDrawerTab || "tracks");
   const [statsOpen, setStatsOpen] = useState(false);
@@ -277,10 +284,10 @@ function MainAppWorkspace({
     };
   }, []);
 
-  // Ensure macOS traffic lights are always visible on Launch Home or whenever any modal is open
+  // Ensure macOS traffic lights are always visible on Launch Home, Workspace, or whenever any modal is open
   useEffect(() => {
     if (platform.os !== "macos") return;
-    if (stage === "home" || settingsOpen || homePluginSlotId !== null) {
+    if (stage !== "cinema" || settingsOpen || homePluginSlotId !== null) {
       void ipc.windowSetTrafficLightsHidden(false);
     }
   }, [platform.os, stage, settingsOpen, homePluginSlotId]);
@@ -321,21 +328,50 @@ function MainAppWorkspace({
     };
   }, []);
 
-  const handlePluginOpenDrawerTab = useCallback((slotId: string) => {
-    // On Launch Home (no media playing yet), focus the plugin inside a centered theme-matched modal
-    // instead of switching into an empty black cinema stage.
-    if (stageRef.current === "home") {
-      setHomePluginSlotId((prev) => (prev === slotId ? null : slotId));
-      return;
+  const runtimeRef = useRef<PluginRuntime | null>(null);
+
+  const handlePluginOpenWorkspace = useCallback(
+    (slotId: string) => {
+      setHomePluginSlotId(null);
+      setActiveWorkspaceSlotId(slotId);
+      setStage("workspace");
+    },
+    [setStage]
+  );
+
+  const handlePluginCloseWorkspace = useCallback(() => {
+    setActiveWorkspaceSlotId(null);
+    if (stageRef.current === "workspace") {
+      setStage("home");
     }
-    // In Cinema Playback Stage, toggle the drawer closed when clicking the already-active tab shortcut.
-    if (drawerOpenRef.current && activeDrawerTabRef.current === slotId) {
-      setDrawerOpen(false);
-    } else {
-      setActiveDrawerTab(slotId);
-      setDrawerOpen(true);
-    }
-  }, []);
+  }, [setStage]);
+
+  const handlePluginOpenDrawerTab = useCallback(
+    (slotId: string) => {
+      // On Launch Home or Workspace (no media playing yet), jump straight to full-window workspace
+      // if this plugin already has an active session (e.g. Watch Together room), otherwise open the modal.
+      if (stageRef.current !== "cinema") {
+        const slot = runtimeRef.current?.getSlotById(slotId);
+        const existingSession = slot
+          ? runtimeRef.current?.getActiveSessionForPlugin(slot.pluginId)
+          : null;
+        if (existingSession) {
+          handlePluginOpenWorkspace(existingSession.slotId || slotId);
+          return;
+        }
+        setHomePluginSlotId((prev) => (prev === slotId ? null : slotId));
+        return;
+      }
+      // In Cinema Playback Stage, toggle the drawer closed when clicking the already-active tab shortcut.
+      if (drawerOpenRef.current && activeDrawerTabRef.current === slotId) {
+        setDrawerOpen(false);
+      } else {
+        setActiveDrawerTab(slotId);
+        setDrawerOpen(true);
+      }
+    },
+    [handlePluginOpenWorkspace]
+  );
 
   const handlePluginCloseDrawer = useCallback(() => {
     setDrawerOpen(false);
@@ -359,6 +395,13 @@ function MainAppWorkspace({
     [setStage]
   );
 
+  const openMediaFileRef = useRef<
+    (
+      filePath: string,
+      startTime?: number,
+      options?: { skipSiblingScan?: boolean; playlistIndex?: number }
+    ) => Promise<void>
+  >(async () => {});
   const openMediaUrlRef = useRef<
     (url: string, startTime?: number, title?: string) => Promise<void>
   >(async () => {});
@@ -389,14 +432,34 @@ function MainAppWorkspace({
     []
   );
 
-  const runtimeRef = useRef<PluginRuntime | null>(null);
+  const handlePluginOpenLocalFile = useCallback(async (path: string, startTime?: number) => {
+    await openMediaFileRef.current(path, startTime);
+  }, []);
+
+  const handlePluginPickMediaFile = useCallback(async () => {
+    return ipc.appPickMediaFile();
+  }, []);
+
+  const handlePluginGetRecentHistory = useCallback(async () => {
+    try {
+      return await ipc.historyList();
+    } catch {
+      return [];
+    }
+  }, []);
+
   if (!runtimeRef.current) {
     runtimeRef.current = new PluginRuntime({
       onShowToast: showToast,
       onOpenDrawerTab: handlePluginOpenDrawerTab,
       onCloseDrawer: handlePluginCloseDrawer,
+      onOpenWorkspace: handlePluginOpenWorkspace,
+      onCloseWorkspace: handlePluginCloseWorkspace,
       onMediaOpened: handlePluginMediaOpened,
       onOpenMedia: handlePluginOpenMedia,
+      onOpenLocalFile: handlePluginOpenLocalFile,
+      onPickMediaFile: handlePluginPickMediaFile,
+      onGetRecentHistory: handlePluginGetRecentHistory,
       getCanonicalSourceUrl,
     });
   }
@@ -407,8 +470,13 @@ function MainAppWorkspace({
       onShowToast: showToast,
       onOpenDrawerTab: handlePluginOpenDrawerTab,
       onCloseDrawer: handlePluginCloseDrawer,
+      onOpenWorkspace: handlePluginOpenWorkspace,
+      onCloseWorkspace: handlePluginCloseWorkspace,
       onMediaOpened: handlePluginMediaOpened,
       onOpenMedia: handlePluginOpenMedia,
+      onOpenLocalFile: handlePluginOpenLocalFile,
+      onPickMediaFile: handlePluginPickMediaFile,
+      onGetRecentHistory: handlePluginGetRecentHistory,
       getCanonicalSourceUrl,
     });
   }, [
@@ -416,8 +484,13 @@ function MainAppWorkspace({
     showToast,
     handlePluginOpenDrawerTab,
     handlePluginCloseDrawer,
+    handlePluginOpenWorkspace,
+    handlePluginCloseWorkspace,
     handlePluginMediaOpened,
     handlePluginOpenMedia,
+    handlePluginOpenLocalFile,
+    handlePluginPickMediaFile,
+    handlePluginGetRecentHistory,
     getCanonicalSourceUrl,
   ]);
 
@@ -592,6 +665,7 @@ function MainAppWorkspace({
     },
     [saveCurrentProgress, setStage, runtime, refreshMediaMetadata, showToast, t]
   );
+  openMediaFileRef.current = openMediaFile;
 
   const openMediaUrl = useCallback(
     async (url: string, startTime?: number, title?: string) => {
@@ -635,6 +709,7 @@ function MainAppWorkspace({
     },
     [saveCurrentProgress, setStage, runtime, refreshMediaMetadata, showToast, t]
   );
+  openMediaFileRef.current = openMediaFile;
   openMediaUrlRef.current = openMediaUrl;
 
   const openExternalMedia = useCallback(
@@ -1051,8 +1126,10 @@ function MainAppWorkspace({
   }, [runtime, saveCurrentProgress]);
 
   const handleSeekRelative = useCallback(
-    async (delta: number) => {
-      await ipc.mpvCommand(["seek", String(delta), "relative"]);
+    async (delta: number, mode?: "keyframes" | "exact") => {
+      const effectiveMode =
+        mode ?? ((settingsRef.current.keyframe_seek ?? true) ? "keyframes" : "exact");
+      await ipc.mpvCommand(["seek", String(delta), `relative+${effectiveMode}`]);
       const next = await ipc.mpvGetTelemetry();
       setTelemetry(next);
       runtime.publishTelemetry(next);
@@ -1060,9 +1137,36 @@ function MainAppWorkspace({
     [runtime]
   );
 
+  const handleSeekKeyframe = useCallback(
+    async (direction: -1 | 1) => {
+      const current = telemetryRef.current;
+      let delta: number;
+      if (direction > 0) {
+        delta = 0.05;
+      } else if (current.pause) {
+        delta = -0.05;
+      } else {
+        const speed = Number.isFinite(current.speed) && current.speed > 0 ? current.speed : 1;
+        delta = -Math.round(Math.max(0.5, 0.5 * Math.max(1, speed)) * 100) / 100;
+      }
+      await ipc.mpvCommand(["seek", String(delta), "relative+keyframes"]);
+      const next = await ipc.mpvGetTelemetry();
+      setTelemetry(next);
+      runtime.publishTelemetry(next);
+      showToast(
+        direction < 0 ? t("stage.toastKeyframeBack") : t("stage.toastKeyframeForward"),
+        "info",
+        "seek"
+      );
+    },
+    [runtime, showToast, t]
+  );
+
   const handleSeekAbsolute = useCallback(
     async (seconds: number) => {
-      await ipc.mpvSetProperty("time-pos", Math.max(0, seconds));
+      const target = Math.max(0, seconds);
+      const mode = (settingsRef.current.keyframe_seek ?? true) ? "keyframes" : "exact";
+      await ipc.mpvCommand(["seek", String(target), `absolute+${mode}`]);
       const next = await ipc.mpvGetTelemetry();
       setTelemetry(next);
       runtime.publishTelemetry(next);
@@ -1173,7 +1277,22 @@ function MainAppWorkspace({
     setDrawerOpen(false);
     setStatsOpen(false);
     setHomePluginSlotId(null);
-    setStage("home");
+    const activeSession = runtime.getPrimaryActiveSession();
+    const returnSlot = activeSession
+      ? runtime
+          .getSlots("inspector-tab")
+          .find(
+            (slot) =>
+              slot.id === activeSession.slotId || slot.pluginId === activeSession.pluginId
+          )
+      : null;
+    if (returnSlot) {
+      setActiveWorkspaceSlotId(returnSlot.id);
+      setStage("workspace");
+    } else {
+      setActiveWorkspaceSlotId(null);
+      setStage("home");
+    }
     lastMediaPathRef.current = "";
     metadataLoadedPathRef.current = "";
     metadataRetryCountRef.current = 0;
@@ -1255,10 +1374,16 @@ function MainAppWorkspace({
           void handleSeekRelative(5);
           break;
         case "seekBack1":
-          void handleSeekRelative(-1);
+          void handleSeekRelative(-1, "exact");
           break;
         case "seekForward1":
-          void handleSeekRelative(1);
+          void handleSeekRelative(1, "exact");
+          break;
+        case "seekKeyframeBack":
+          void handleSeekKeyframe(-1);
+          break;
+        case "seekKeyframeForward":
+          void handleSeekKeyframe(1);
           break;
         case "volumeUp": {
           const nextVol = Math.min(150, Math.round(telemetryRef.current.volume + 5));
@@ -1332,6 +1457,7 @@ function MainAppWorkspace({
     handlePickMediaFile,
     handleTogglePlay,
     handleSeekRelative,
+    handleSeekKeyframe,
     handleSetVolume,
     handleToggleMute,
     handleToggleFullscreen,
@@ -1426,6 +1552,11 @@ function MainAppWorkspace({
 
   const handleInvokeEmptyPluginSlot = useCallback(
     (slot: RegisteredPluginSlot) => {
+      const existingSession = runtime.getActiveSessionForPlugin(slot.pluginId);
+      if (existingSession) {
+        handlePluginOpenWorkspace(existingSession.slotId);
+        return;
+      }
       if (slot.onClick) {
         void slot.onClick();
         return;
@@ -1437,7 +1568,7 @@ function MainAppWorkspace({
         setHomePluginSlotId(matchingInspector.id);
       }
     },
-    [runtime]
+    [runtime, handlePluginOpenWorkspace]
   );
 
   const handleSlotBadgeChange = useCallback(
@@ -1455,6 +1586,7 @@ function MainAppWorkspace({
   const toolbarSlots = runtime.getSlots("toolbar-action");
   const inspectorSlots = runtime.getSlots("inspector-tab");
   const settingsSlots = runtime.getSlots("settings-tab");
+  const primaryActiveSession = runtime.getPrimaryActiveSession();
 
   const activeHomePluginSlot =
     stage === "home" && homePluginSlotId
@@ -1467,11 +1599,29 @@ function MainAppWorkspace({
     ? plugins.find((p) => p.id === activeHomePluginSlot.pluginId) ?? null
     : null;
 
+  const activeWorkspaceSlot =
+    stage === "workspace" && activeWorkspaceSlotId
+      ? inspectorSlots.find(
+          (slot) => slot.id === activeWorkspaceSlotId || slot.pluginId === activeWorkspaceSlotId
+        ) ?? null
+      : null;
+
+  const activeWorkspacePluginRecord = activeWorkspaceSlot
+    ? plugins.find((p) => p.id === activeWorkspaceSlot.pluginId) ?? null
+    : null;
+
   useEffect(() => {
     if (homePluginSlotId && !activeHomePluginSlot && stage === "home") {
       setHomePluginSlotId(null);
     }
   }, [homePluginSlotId, activeHomePluginSlot, stage]);
+
+  useEffect(() => {
+    if (stage === "workspace" && !activeWorkspaceSlot) {
+      setActiveWorkspaceSlotId(null);
+      setStage("home");
+    }
+  }, [stage, activeWorkspaceSlot, setStage]);
 
   const pluginErrors: Record<string, string | undefined> = {};
   for (const p of plugins) {
@@ -1485,6 +1635,7 @@ function MainAppWorkspace({
           platform={platform}
           history={history}
           pluginSlots={emptyStateSlots}
+          activeSession={primaryActiveSession}
           nativeDragOver={nativeDragOver}
           onPickFile={() => void handlePickMediaFile()}
           onOpenFile={(path, start) => {
@@ -1503,6 +1654,25 @@ function MainAppWorkspace({
             setSettingsOpen(true);
           }}
           onInvokePluginSlot={handleInvokeEmptyPluginSlot}
+          onOpenActiveSession={(session) => handlePluginOpenWorkspace(session.slotId)}
+        />
+      ) : stage === "workspace" && activeWorkspaceSlot ? (
+        <PluginWorkspaceView
+          platform={platform}
+          slot={activeWorkspaceSlot}
+          plugin={activeWorkspacePluginRecord}
+          nativeDragOver={nativeDragOver}
+          onReturnHome={() => {
+            setStage("home");
+            void refreshHistory();
+          }}
+          onOpenSettings={(tab) => {
+            setSettingsTab(tab ?? "general");
+            setSettingsOpen(true);
+          }}
+          onDropMediaPaths={(paths) => void handleOpenMediaPaths(paths)}
+          onOpenUrl={(url) => void openMediaUrl(url)}
+          onSlotBadgeChange={handleSlotBadgeChange}
         />
       ) : (
         <PlaybackStage
@@ -1533,6 +1703,9 @@ function MainAppWorkspace({
           }}
           onTogglePlay={() => void handleTogglePlay()}
           onSeekTo={(sec) => void handleSeekAbsolute(sec)}
+          onSeekRelative={(delta, exact) =>
+            void handleSeekRelative(delta, exact ? "exact" : undefined)
+          }
           onSetVolume={(vol) => void handleSetVolume(vol)}
           onToggleMute={() => void handleToggleMute()}
           onSetSpeed={(spd) => void handleSetSpeed(spd)}

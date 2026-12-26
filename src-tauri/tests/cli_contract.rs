@@ -67,12 +67,22 @@ fn cli_json_envelopes_exit_codes_audit_logs_and_debug_bundle() {
     assert_eq!(bad_json["error"]["code"], "INVALID_ARGUMENT");
     assert!(bad_json["error"]["hint"].is_string());
 
-    let apply = run(&["settings", "set", "--theme", "dark", "--locale", "zh-CN"]);
+    let apply = run(&[
+        "settings",
+        "set",
+        "--theme",
+        "dark",
+        "--locale",
+        "zh-CN",
+        "--keyframe-seek",
+        "false",
+    ]);
     assert!(apply.status.success());
     let apply_json: Value = serde_json::from_slice(&apply.stdout).expect("valid apply json");
     assert_eq!(apply_json["ok"], true);
     assert_eq!(apply_json["data"]["settings"]["theme"], "dark");
     assert_eq!(apply_json["data"]["settings"]["locale"], "zh-CN");
+    assert_eq!(apply_json["data"]["settings"]["keyframe_seek"], false);
     assert!(profile.join("settings.json").is_file());
 
     // 4. playlist add + destructive clear requires --confirm

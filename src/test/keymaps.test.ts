@@ -18,6 +18,10 @@ describe("dual keymap engine", () => {
     expect(matchKeymapAction("iina", { key: " ", code: "Space" })).toBe("playPause");
     expect(matchKeymapAction("iina", { key: "ArrowLeft" })).toBe("seekBack5");
     expect(matchKeymapAction("iina", { key: "ArrowRight", shiftKey: true })).toBe("seekForward1");
+    expect(matchKeymapAction("iina", { key: "ArrowLeft", altKey: true })).toBe("seekKeyframeBack");
+    expect(matchKeymapAction("iina", { key: "ArrowRight", altKey: true })).toBe(
+      "seekKeyframeForward"
+    );
     expect(matchKeymapAction("iina", { key: "ArrowUp" })).toBe("volumeUp");
     expect(matchKeymapAction("iina", { key: "f" })).toBe("fullscreen");
     expect(matchKeymapAction("iina", { key: "m" })).toBe("mute");
@@ -40,6 +44,12 @@ describe("dual keymap engine", () => {
     expect(matchKeymapAction("potplayer", { key: " ", code: "Space" })).toBe("playPause");
     expect(matchKeymapAction("potplayer", { key: "Enter" })).toBe("fullscreen");
     expect(matchKeymapAction("potplayer", { key: "ArrowLeft" })).toBe("seekBack5");
+    expect(matchKeymapAction("potplayer", { key: "ArrowLeft", altKey: true })).toBe(
+      "seekKeyframeBack"
+    );
+    expect(matchKeymapAction("potplayer", { key: "ArrowRight", altKey: true })).toBe(
+      "seekKeyframeForward"
+    );
     expect(matchKeymapAction("potplayer", { key: "ArrowDown" })).toBe("volumeDown");
     expect(matchKeymapAction("potplayer", { key: "c" })).toBe("speedUp");
     expect(matchKeymapAction("potplayer", { key: "x" })).toBe("speedDown");
@@ -92,6 +102,8 @@ describe("dual keymap engine", () => {
     expect(formatDisplayKey("Ctrl + I", "macos")).toBe("\u2303 I");
     expect(formatDisplayKey("Cmd/Ctrl + ,", "macos")).toBe("\u2318 ,");
     expect(formatDisplayKey("Alt + H", "macos")).toBe("\u2325 H");
+    expect(formatDisplayKey("Alt + Left", "macos")).toBe("\u2325 \u2190");
+    expect(formatDisplayKey("Alt + Right", "windows")).toBe("Alt + Right");
     expect(formatDisplayKey("NumPlus", "macos")).toBe("Num+");
     expect(formatDisplayKey("Cmd/Ctrl + O", "windows")).toBe("Ctrl + O");
     expect(formatDisplayKey("Space", "windows")).toBe("Space");
@@ -108,6 +120,11 @@ describe("dual keymap engine", () => {
     expect(isReservedSystemShortcut("Cmd + Q", "windows")).toBe(false);
     expect(isRepeatableAction("screenshot")).toBe(false);
     expect(isRepeatableAction("seekForward5")).toBe(true);
+    expect(isRepeatableAction("seekKeyframeBack")).toBe(true);
+    expect(isRepeatableAction("seekKeyframeForward")).toBe(true);
+    expect(
+      formatKeyboardEventToCombo({ key: "ArrowLeft", altKey: true }, "macos")
+    ).toBe("Alt + Left");
 
     // Rebinding "mute" to "F" in IINA explicitly unbinds "fullscreen" instead of leaving a ghost binding.
     const fEvent = { key: "f", code: "KeyF" };

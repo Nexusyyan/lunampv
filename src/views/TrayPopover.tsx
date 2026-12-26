@@ -105,7 +105,7 @@ export function TrayPopover() {
 
   const handleSeekRelative = async (delta: number) => {
     if (!state.has_media) return;
-    await ipc.mpvCommand(["seek", String(delta), "relative"]);
+    await ipc.mpvCommand(["seek", String(delta), "relative+keyframes"]);
     setState((prev) => ({
       ...prev,
       time_pos: Math.max(0, Math.min(prev.duration || 0, prev.time_pos + delta)),
@@ -116,7 +116,7 @@ export function TrayPopover() {
     const nextPos = Number(event.target.value);
     if (!Number.isFinite(nextPos)) return;
     setState((prev) => ({ ...prev, time_pos: nextPos }));
-    await ipc.mpvSetProperty("time-pos", nextPos);
+    await ipc.mpvCommand(["seek", String(Math.max(0, nextPos)), "absolute+keyframes"]);
   };
 
   const handleSeekKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {

@@ -54,6 +54,7 @@ mod tests {
         assert_eq!(defaults.glass_mode, "css");
         assert_eq!(defaults.auto_hide_ms, 2400);
         assert!(defaults.watch_later_enabled);
+        assert!(defaults.keyframe_seek);
         assert_eq!(defaults.hwdec, "auto-copy");
         assert_eq!(defaults.gpu_api, "auto");
         assert_eq!(defaults.screenshot_dir, None);
@@ -103,6 +104,7 @@ mod tests {
                 "locale": "zh-CN",
                 "theme": "dark",
                 "keymapPreset": "potplayer",
+                "keyframeSeek": false,
                 "glass_mode": "native",
                 "auto_hide_ms": 100,
                 "volume": 250.0,
@@ -117,6 +119,7 @@ mod tests {
         assert_eq!(updated.locale, "zh-CN");
         assert_eq!(updated.theme, "dark");
         assert_eq!(updated.keymap_preset, "potplayer");
+        assert!(!updated.keyframe_seek);
         assert_eq!(updated.glass_mode, "native");
         assert_eq!(updated.auto_hide_ms, 500);
         assert!((updated.volume - 150.0).abs() < f64::EPSILON);

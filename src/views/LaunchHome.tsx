@@ -24,13 +24,14 @@ import { formatProgressPercent, formatTimecode } from "../lib/format";
 import { useI18n } from "../lib/i18n";
 import { useTheme } from "../lib/theme";
 import type { HistoryEntry, PlatformInfo } from "../types/ipc";
-import type { RegisteredPluginSlot } from "../types/plugin";
+import type { PluginActiveSession, RegisteredPluginSlot } from "../types/plugin";
 import type { SettingsTabId } from "./SettingsModal";
 
 interface LaunchHomeProps {
   platform: PlatformInfo;
   history: HistoryEntry[];
   pluginSlots: RegisteredPluginSlot[];
+  activeSession?: PluginActiveSession | null;
   nativeDragOver?: boolean;
   onPickFile: () => void;
   onOpenFile: (path: string, startTime?: number) => void;
@@ -38,12 +39,14 @@ interface LaunchHomeProps {
   onClearHistory: () => void;
   onOpenSettings: (tab?: SettingsTabId) => void;
   onInvokePluginSlot: (slot: RegisteredPluginSlot) => void;
+  onOpenActiveSession?: (session: PluginActiveSession) => void;
 }
 
 export function LaunchHome({
   platform,
   history,
   pluginSlots,
+  activeSession = null,
   nativeDragOver = false,
   onPickFile,
   onOpenFile,
@@ -51,6 +54,7 @@ export function LaunchHome({
   onClearHistory,
   onOpenSettings,
   onInvokePluginSlot,
+  onOpenActiveSession,
 }: LaunchHomeProps) {
   const { t, locale } = useI18n();
   const { resolved: theme, toggleTheme } = useTheme();
@@ -161,6 +165,38 @@ export function LaunchHome({
       {/* Main Focal Workspace */}
       <main className="flex-1 overflow-y-auto luna-scroll px-6 py-8 flex flex-col items-center justify-center">
         <div className="w-full max-w-[760px] flex flex-col gap-5">
+          {/* Active Screening Room / Plugin Session Return Strip */}
+          {activeSession && (
+            <section
+              data-testid="home-active-session-banner"
+              className="luna-surface rounded-[var(--radius-lg)] px-4 py-2.5 flex items-center justify-between gap-3 border-[var(--luna-success)]/35"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span
+                  aria-hidden="true"
+                  className="w-2 h-2 rounded-full bg-[var(--luna-success)] shrink-0 shadow-[0_0_0_3px_color-mix(in_srgb,var(--luna-success)_18%,transparent)]"
+                />
+                <span className="text-[13px] font-semibold text-[var(--luna-text-primary)] truncate">
+                  {activeSession.title}
+                </span>
+                {activeSession.detail && (
+                  <span className="text-[12px] text-[var(--luna-text-muted)] truncate">
+                    {activeSession.detail}
+                  </span>
+                )}
+              </div>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => onOpenActiveSession?.(activeSession)}
+                className="shrink-0"
+              >
+                <span>{t("home.activeSessionReturn")}</span>
+                <ChevronRight size={13} strokeWidth={2} />
+              </Button>
+            </section>
+          )}
+
           {/* Centered Drag-and-Drop Viewport */}
           <section
             aria-label={t("home.dropTitle")}

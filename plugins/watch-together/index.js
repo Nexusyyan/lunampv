@@ -41,6 +41,21 @@ const REFRESH_SVG =
 const RADIO_SVG =
   '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="1.5" fill="currentColor" stroke="none"/><path d="M5.2 10.8a4 4 0 0 1 0-5.6"/><path d="M10.8 5.2a4 4 0 0 1 0 5.6"/><path d="M3.1 12.9a7 7 0 0 1 0-9.8"/><path d="M12.9 3.1a7 7 0 0 1 0 9.8"/></svg>';
 
+const FOLDER_SVG =
+  '<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.8l1.4 1.5h4.8A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7Z"/></svg>';
+
+const LINK_SVG =
+  '<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.7 9.3a3.2 3.2 0 0 0 4.5 0l1.9-1.9a3.2 3.2 0 0 0-4.5-4.5L7.5 4"/><path d="M9.3 6.7a3.2 3.2 0 0 0-4.5 0L2.9 8.6a3.2 3.2 0 0 0 4.5 4.5L8.5 12"/></svg>';
+
+const FILM_SVG =
+  '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="19" height="16" rx="2.5"/><path d="M7 4v16M17 4v16M2.5 9h4.5M2.5 15h4.5M17 9h4.5M17 15h4.5M10.5 9.5l4.2 2.5-4.2 2.5v-5Z"/></svg>';
+
+const CLOCK_SVG =
+  '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 4.8V8l2.2 1.4"/></svg>';
+
+const PLAY_SVG =
+  '<svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M4.5 3.2 12.6 8l-8.1 4.8V3.2Z"/></svg>';
+
 const PLUGIN_CSS = `
 .wt-root {
   --wt-card-bg: rgba(255, 255, 255, 0.045);
@@ -68,7 +83,8 @@ const PLUGIN_CSS = `
   color: var(--wt-text);
 }
 .wt-root[data-surface="settings"],
-.wt-root[data-surface="dialog"] {
+.wt-root[data-surface="dialog"],
+.wt-root[data-surface="workspace"] {
   --wt-card-bg: var(--color-dark-surface-elevated, #1a2233);
   --wt-card-border: var(--color-dark-border, #263248);
   --wt-input-bg: var(--color-dark-canvas, #0c1018);
@@ -80,8 +96,18 @@ const PLUGIN_CSS = `
   --wt-btn-hover: rgba(255, 255, 255, 0.11);
   --wt-btn-border: var(--color-dark-border, #263248);
 }
+.wt-root[data-surface="workspace"] {
+  --wt-card-bg: var(--luna-surface, #131926);
+  --wt-card-border: var(--luna-border, #263248);
+  --wt-input-bg: var(--luna-canvas, #0c1018);
+  --wt-input-border: var(--luna-border-strong, #364663);
+  flex: 1;
+  min-height: 0;
+  gap: 14px;
+}
 .wt-root[data-surface="settings"][data-theme="light"],
-.wt-root[data-surface="dialog"][data-theme="light"] {
+.wt-root[data-surface="dialog"][data-theme="light"],
+.wt-root[data-surface="workspace"][data-theme="light"] {
   --wt-card-bg: var(--color-light-canvas, #f4f6fa);
   --wt-card-border: var(--color-light-border, #dce3ee);
   --wt-input-bg: var(--color-light-surface, #ffffff);
@@ -97,6 +123,10 @@ const PLUGIN_CSS = `
   --wt-btn-hover: var(--color-light-surface-subtle, #edf1f7);
   --wt-btn-border: var(--color-light-border, #dce3ee);
   --wt-switch-off: rgba(148, 163, 184, 0.42);
+}
+.wt-root[data-surface="workspace"][data-theme="light"] {
+  --wt-card-bg: var(--color-light-surface, #ffffff);
+  --wt-input-bg: var(--color-light-canvas, #f4f6fa);
 }
 
 .wt-card {
@@ -273,12 +303,14 @@ const PLUGIN_CSS = `
 .wt-btn-danger:hover:not(:disabled) {
   background: rgba(248, 113, 113, 0.24);
 }
-.wt-root[data-theme="light"][data-surface="dialog"] .wt-btn-danger {
+.wt-root[data-theme="light"][data-surface="dialog"] .wt-btn-danger,
+.wt-root[data-theme="light"][data-surface="workspace"] .wt-btn-danger {
   background: rgba(220, 38, 38, 0.08);
   border-color: rgba(220, 38, 38, 0.24);
   color: var(--color-light-danger, #dc2626);
 }
-.wt-root[data-theme="light"][data-surface="dialog"] .wt-btn-danger:hover:not(:disabled) {
+.wt-root[data-theme="light"][data-surface="dialog"] .wt-btn-danger:hover:not(:disabled),
+.wt-root[data-theme="light"][data-surface="workspace"] .wt-btn-danger:hover:not(:disabled) {
   background: rgba(220, 38, 38, 0.14);
 }
 
@@ -309,7 +341,8 @@ const PLUGIN_CSS = `
   opacity: 1;
   box-shadow: 0 0 0 3px rgba(74, 222, 128, 0.18);
 }
-.wt-root[data-theme="light"][data-surface="dialog"] .wt-dot[data-tone="live"] {
+.wt-root[data-theme="light"][data-surface="dialog"] .wt-dot[data-tone="live"],
+.wt-root[data-theme="light"][data-surface="workspace"] .wt-dot[data-tone="live"] {
   background: var(--color-light-success, #15803d);
   box-shadow: 0 0 0 3px rgba(21, 128, 61, 0.14);
 }
@@ -382,7 +415,8 @@ const PLUGIN_CSS = `
 .wt-pill-clickable:hover {
   opacity: 0.86;
 }
-.wt-root[data-surface="dialog"][data-theme="light"] .wt-pill {
+.wt-root[data-surface="dialog"][data-theme="light"] .wt-pill,
+.wt-root[data-surface="workspace"][data-theme="light"] .wt-pill {
   background: var(--color-light-surface-hover, #e4eaf3);
   color: var(--color-light-text-secondary, #334155);
 }
@@ -390,7 +424,8 @@ const PLUGIN_CSS = `
   background: rgba(74, 222, 128, 0.16);
   color: var(--color-dark-success, #4ade80);
 }
-.wt-root[data-surface="dialog"][data-theme="light"] .wt-pill[data-tone="live"] {
+.wt-root[data-surface="dialog"][data-theme="light"] .wt-pill[data-tone="live"],
+.wt-root[data-surface="workspace"][data-theme="light"] .wt-pill[data-tone="live"] {
   background: rgba(21, 128, 61, 0.12);
   color: var(--color-light-success, #15803d);
 }
@@ -398,7 +433,8 @@ const PLUGIN_CSS = `
   background: rgba(138, 180, 248, 0.18);
   color: var(--color-dark-accent, #8ab4f8);
 }
-.wt-root[data-surface="dialog"][data-theme="light"] .wt-pill[data-tone="host"] {
+.wt-root[data-surface="dialog"][data-theme="light"] .wt-pill[data-tone="host"],
+.wt-root[data-surface="workspace"][data-theme="light"] .wt-pill[data-tone="host"] {
   background: rgba(37, 99, 235, 0.12);
   color: var(--color-light-accent, #2563eb);
 }
@@ -422,7 +458,8 @@ const PLUGIN_CSS = `
   background: rgba(138, 180, 248, 0.1);
   border: 1px solid rgba(138, 180, 248, 0.24);
 }
-.wt-root[data-surface="dialog"][data-theme="light"] .wt-online-banner {
+.wt-root[data-surface="dialog"][data-theme="light"] .wt-online-banner,
+.wt-root[data-surface="workspace"][data-theme="light"] .wt-online-banner {
   background: rgba(37, 99, 235, 0.06);
   border-color: rgba(37, 99, 235, 0.2);
 }
@@ -545,7 +582,8 @@ const PLUGIN_CSS = `
   border-color: var(--wt-accent);
   background: rgba(138, 180, 248, 0.16);
 }
-.wt-root[data-surface="dialog"][data-theme="light"] .wt-react-btn[data-active="true"] {
+.wt-root[data-surface="dialog"][data-theme="light"] .wt-react-btn[data-active="true"],
+.wt-root[data-surface="workspace"][data-theme="light"] .wt-react-btn[data-active="true"] {
   background: rgba(37, 99, 235, 0.1);
 }
 .wt-react-btn:disabled {
@@ -571,7 +609,8 @@ const PLUGIN_CSS = `
   background: rgba(255, 255, 255, 0.05);
   border: 1px solid var(--wt-card-border);
 }
-.wt-root[data-surface="dialog"][data-theme="light"] .wt-emoji-seg {
+.wt-root[data-surface="dialog"][data-theme="light"] .wt-emoji-seg,
+.wt-root[data-surface="workspace"][data-theme="light"] .wt-emoji-seg {
   background: var(--color-light-surface-subtle, #edf1f7);
 }
 .wt-emoji-seg-btn {
@@ -630,6 +669,264 @@ const PLUGIN_CSS = `
 .wt-emoji-cell:hover {
   background: var(--wt-btn-hover);
   transform: scale(1.14);
+}
+
+/* Full-Window Native Screening Room Workspace Layout */
+.wt-ws-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: var(--wt-card-bg);
+  border: 1px solid var(--wt-card-border);
+  flex-shrink: 0;
+}
+.wt-ws-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(300px, 1fr);
+  gap: 16px;
+  flex: 1;
+  min-height: 0;
+}
+@media (max-width: 780px) {
+  .wt-ws-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.wt-ws-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  min-height: 0;
+}
+.wt-ws-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 12px;
+  padding: 28px 24px;
+  border-radius: 14px;
+  background: var(--wt-card-bg);
+  border: 1px solid var(--wt-card-border);
+  flex: 1;
+  min-height: 220px;
+}
+.wt-ws-icon-tile {
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(138, 180, 248, 0.14);
+  border: 1px solid rgba(138, 180, 248, 0.24);
+  color: var(--wt-accent);
+}
+.wt-root[data-surface="workspace"][data-theme="light"] .wt-ws-icon-tile {
+  background: rgba(37, 99, 235, 0.08);
+  border-color: rgba(37, 99, 235, 0.18);
+}
+.wt-ws-hero-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+  color: var(--wt-text);
+}
+.wt-ws-hero-desc {
+  margin: 0;
+  max-width: 480px;
+  font-size: 13px;
+  color: var(--wt-text-muted);
+  text-wrap: balance;
+}
+.wt-ws-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding-top: 2px;
+}
+.wt-ws-url-form {
+  width: 100%;
+  max-width: 480px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 4px;
+}
+.wt-ws-hero-foot {
+  width: 100%;
+  max-width: 480px;
+  padding-top: 10px;
+  margin-top: 4px;
+  border-top: 1px solid var(--wt-card-border);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.wt-ws-recent {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--wt-card-bg);
+  border: 1px solid var(--wt-card-border);
+  flex-shrink: 0;
+}
+.wt-ws-recent-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+@media (max-width: 600px) {
+  .wt-ws-recent-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.wt-ws-recent-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--wt-card-border);
+  background: var(--wt-input-bg);
+  color: var(--wt-text);
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+.wt-ws-recent-item:hover {
+  border-color: var(--wt-accent);
+  background: var(--wt-btn-hover);
+}
+.wt-ws-recent-title {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--wt-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wt-ws-recent-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: var(--font-telemetry, ui-monospace, monospace);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--wt-text-muted);
+}
+.wt-ws-recent-play {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--wt-accent);
+  font-family: var(--font-body, sans-serif);
+  font-weight: 600;
+  font-size: 11.5px;
+  flex-shrink: 0;
+}
+.wt-ws-progress {
+  width: 100%;
+  height: 2px;
+  border-radius: 999px;
+  background: var(--wt-card-border);
+  overflow: hidden;
+}
+.wt-ws-progress-fill {
+  height: 100%;
+  background: var(--wt-accent);
+  border-radius: 999px;
+}
+.wt-ws-side {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 14px;
+  background: var(--wt-card-bg);
+  border: 1px solid var(--wt-card-border);
+  min-width: 0;
+  min-height: 360px;
+}
+.wt-ws-members-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.wt-ws-member-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: var(--wt-input-bg);
+  border: 1px solid var(--wt-card-border);
+  font-size: 12px;
+  color: var(--wt-text);
+}
+.wt-ws-chat-feed {
+  flex: 1;
+  min-height: 150px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 11px;
+  border-radius: 10px;
+  background: var(--wt-input-bg);
+  border: 1px solid var(--wt-card-border);
+}
+.wt-ws-bubble-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  align-items: flex-start;
+}
+.wt-ws-bubble-wrap[data-self="true"] {
+  align-items: flex-end;
+}
+.wt-ws-bubble-author {
+  font-size: 11px;
+  color: var(--wt-text-muted);
+  padding: 0 4px;
+}
+.wt-ws-bubble {
+  max-width: 88%;
+  padding: 7px 10px;
+  border-radius: 12px;
+  border-top-left-radius: 4px;
+  background: var(--wt-btn-bg);
+  border: 1px solid var(--wt-card-border);
+  color: var(--wt-text);
+  font-size: 12.5px;
+  line-height: 1.4;
+  word-break: break-word;
+}
+.wt-ws-bubble-wrap[data-self="true"] .wt-ws-bubble {
+  border-top-left-radius: 12px;
+  border-top-right-radius: 4px;
+  background: var(--wt-accent);
+  border-color: transparent;
+  color: var(--wt-on-accent);
 }
 
 .wt-overlay-stage {
@@ -775,7 +1072,46 @@ function readTelemetrySample(raw) {
     rate: Number(src.speed !== undefined ? src.speed : src.rate) || 1.0,
     path: String(src.path || ""),
     mediaTitle: String(src.media_title || src.mediaTitle || src.filename || ""),
+    idleActive: Boolean(src.idle_active !== undefined ? src.idle_active : !src.path),
   };
+}
+
+function formatClock(seconds) {
+  const safe = Math.max(0, Math.floor(Number(seconds) || 0));
+  const hrs = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  const secs = safe % 60;
+  if (hrs > 0) {
+    return `${String(hrs).padStart(2, "0")}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  }
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
+function captureFocusedInput(container) {
+  if (typeof document === "undefined" || !container) return null;
+  const active = document.activeElement;
+  if (!active || !container.contains(active)) return null;
+  const key = active.getAttribute && active.getAttribute("data-wt-focus");
+  if (!key) return null;
+  return {
+    key,
+    start: typeof active.selectionStart === "number" ? active.selectionStart : null,
+    end: typeof active.selectionEnd === "number" ? active.selectionEnd : null,
+  };
+}
+
+function restoreFocusedInput(container, saved) {
+  if (!saved || !container) return;
+  const target = container.querySelector(`[data-wt-focus="${saved.key}"]`);
+  if (!target || typeof target.focus !== "function") return;
+  target.focus({ preventScroll: true });
+  if (saved.start !== null && typeof target.setSelectionRange === "function") {
+    try {
+      target.setSelectionRange(saved.start, saved.end !== null ? saved.end : saved.start);
+    } catch {
+      // Ignore selection range errors on unsupported input types.
+    }
+  }
 }
 
 export function activate(ctx) {
@@ -801,6 +1137,8 @@ export function activate(ctx) {
     members: [],
     chat: [],
     chatDraft: "",
+    recentHistory: [],
+    workspaceUrlOpen: false,
     emojiPickerOpen: false,
     emojiMode: "reaction", // "reaction" | "chat"
     emojiGroupId: "popular",
@@ -863,20 +1201,106 @@ export function activate(ctx) {
   }
 
   function updateTraySummary() {
-    if (!ctx.ui || typeof ctx.ui.setTrayStatus !== "function") return;
+    if (!ctx.ui) return;
     if (state.status === "connected") {
       const role = state.isHost ? tr("status.host") : tr("status.guest");
-      ctx.ui.setTrayStatus({
-        text: tr("tray.status", {
-          plugin: tr("plugin.name"),
-          room: tr("status.connected", { room: state.roomCode }),
-          role,
-          count: state.members.length,
-        }),
-        active: true,
-      });
+      if (typeof ctx.ui.setTrayStatus === "function") {
+        ctx.ui.setTrayStatus({
+          text: tr("tray.status", {
+            plugin: tr("plugin.name"),
+            room: tr("status.connected", { room: state.roomCode }),
+            role,
+            count: state.members.length,
+          }),
+          active: true,
+        });
+      }
+      if (typeof ctx.ui.setActiveSession === "function") {
+        ctx.ui.setActiveSession({
+          slotId: "watch-together-inspector",
+          title: tr("session.title", { room: state.roomCode }),
+          detail: tr("session.detail", { role, count: state.members.length }),
+          icon: "users",
+          active: true,
+        });
+      }
+      if (typeof ctx.ui.updateSlot === "function") {
+        ctx.ui.updateSlot("watch-together-empty", { badge: tr("badge.inRoom") });
+      }
     } else {
-      ctx.ui.setTrayStatus(null);
+      if (typeof ctx.ui.setTrayStatus === "function") {
+        ctx.ui.setTrayStatus(null);
+      }
+      if (typeof ctx.ui.setActiveSession === "function") {
+        ctx.ui.setActiveSession(null);
+      }
+      if (typeof ctx.ui.updateSlot === "function") {
+        ctx.ui.updateSlot("watch-together-empty", { badge: undefined });
+      }
+    }
+  }
+
+  async function refreshRecentHistory() {
+    if (!ctx.mpv || typeof ctx.mpv.getRecentHistory !== "function") return;
+    try {
+      const items = await ctx.mpv.getRecentHistory();
+      if (Array.isArray(items)) {
+        state.recentHistory = items.slice(0, 6);
+        notifyUI();
+      }
+    } catch {
+      // Ignore history read failure.
+    }
+  }
+
+  async function openAndShareLocalFile(filePath, startTime = 0) {
+    if (!filePath || !ctx.mpv) return;
+    const targetKey = `local:${filePath}`;
+    const prevKey = state.lastAutoSharedKey;
+    // Mark key ahead of openLocalFile so telemetry's auto-share watcher does not double-share.
+    state.lastAutoSharedKey = targetKey;
+    try {
+      if (typeof ctx.mpv.openLocalFile === "function") {
+        await ctx.mpv.openLocalFile(filePath, startTime > 0 ? startTime : undefined);
+      } else if (typeof ctx.mpv.openFile === "function") {
+        await ctx.mpv.openFile(filePath, startTime > 0 ? startTime : undefined);
+      }
+      if (state.status === "connected" && state.isHost) {
+        await startLocalShare(false, filePath);
+        if (startTime > 1) {
+          await wsSend(
+            encodeSync({
+              action: "seek",
+              position: startTime,
+              paused: false,
+              rate: 1.0,
+              sentAtMs: Date.now(),
+              mediaTitle: state.telemetry.mediaTitle || undefined,
+              streamUrl: state.broadcastedStreamUrl || state.selectedShareUrl || undefined,
+            }),
+          );
+        }
+      }
+    } catch (err) {
+      if (state.lastAutoSharedKey === targetKey) {
+        state.lastAutoSharedKey = prevKey;
+      }
+      if (ctx.ui && ctx.ui.showToast) {
+        ctx.ui.showToast(String((err && err.message) || err || "Open failed"), "error");
+      }
+    }
+  }
+
+  async function pickAndScreenLocalFile() {
+    if (!ctx.mpv || typeof ctx.mpv.pickMediaFile !== "function") return;
+    try {
+      const picked = await ctx.mpv.pickMediaFile();
+      if (!picked) return;
+      await openAndShareLocalFile(picked, 0);
+    } catch (err) {
+      if (ctx.ui && ctx.ui.showToast) {
+        ctx.ui.showToast(String((err && err.message) || err || "File pick failed"), "error");
+      }
     }
   }
 
@@ -1239,6 +1663,19 @@ export function activate(ctx) {
         } else if (state.isHost && state.autoShareOnSwitch && !state.remoteStreamUrl) {
           void maybeAutoShareCurrentMedia();
         }
+        void refreshRecentHistory();
+        const hasActiveMedia = Boolean(state.telemetry.path && !state.telemetry.idleActive);
+        const guestWillAutoOpen = Boolean(
+          state.remoteStreamUrl && !state.isHost && state.autoLoadStream,
+        );
+        if (
+          !hasActiveMedia &&
+          !guestWillAutoOpen &&
+          ctx.ui &&
+          typeof ctx.ui.openWorkspace === "function"
+        ) {
+          ctx.ui.openWorkspace("watch-together-inspector");
+        }
         notifyUI();
         break;
       }
@@ -1287,7 +1724,15 @@ export function activate(ctx) {
           serverTsMs: msg.server_ts_ms,
           receivedAtMs: Date.now(),
         });
-        notifyUI();
+        const rttLabel = tr("status.rtt", {
+          rtt: Math.round(clockSync.getRttMs()),
+          drift: state.lastDriftSec.toFixed(2),
+        });
+        if (typeof document !== "undefined") {
+          for (const node of document.querySelectorAll('[data-wt-role="rtt"]')) {
+            node.textContent = rttLabel;
+          }
+        }
         break;
       }
       case "chat": {
@@ -1379,8 +1824,14 @@ export function activate(ctx) {
         // Ignore close error on already-closed socket.
       }
     }
-    if (!silent && ctx.ui && ctx.ui.showToast) {
-      ctx.ui.showToast(tr("toast.left"), "info");
+    if (!silent) {
+      void stopLocalShare();
+      if (ctx.ui && typeof ctx.ui.closeWorkspace === "function") {
+        ctx.ui.closeWorkspace();
+      }
+      if (ctx.ui && ctx.ui.showToast) {
+        ctx.ui.showToast(tr("toast.left"), "info");
+      }
     }
     notifyUI();
   }
@@ -1458,8 +1909,8 @@ export function activate(ctx) {
     }
   }
 
-  async function startLocalShare(isAutoFollow = false) {
-    const filePath = state.telemetry.path;
+  async function startLocalShare(isAutoFollow = false, explicitPath = "") {
+    const filePath = explicitPath || state.telemetry.path;
     if (!filePath || /^https?:\/\//i.test(filePath)) {
       if (!isAutoFollow && ctx.ui && ctx.ui.showToast) {
         ctx.ui.showToast(tr("share.noFile"), "warning");
@@ -1590,14 +2041,564 @@ export function activate(ctx) {
     }
   }
 
+  function buildRoomBadge() {
+    return el(
+      "button",
+      {
+        type: "button",
+        className: "wt-pill wt-pill-clickable",
+        "data-tone": "live",
+        title: tr("room.copyHint"),
+        onClick: () => {
+          if (typeof navigator !== "undefined" && navigator.clipboard && navigator.clipboard.writeText) {
+            void navigator.clipboard.writeText(state.roomCode).then(() => {
+              if (ctx.ui && ctx.ui.showToast) {
+                ctx.ui.showToast(tr("toast.copiedRoom", { room: state.roomCode }), "info");
+              }
+            }).catch(() => {});
+          }
+        },
+      },
+      [
+        el("span", { className: "wt-dot", "data-tone": "live" }),
+        el("span", { textContent: tr("status.connected", { room: state.roomCode }) }),
+      ],
+    );
+  }
+
+  function buildEmojiControls(chatInput) {
+    const reactionBar = el("div", { className: "wt-reactions" });
+    for (const emoji of QUICK_REACTION_EMOJIS) {
+      reactionBar.appendChild(
+        el("button", {
+          type: "button",
+          className: "wt-react-btn",
+          title: emoji,
+          textContent: emoji,
+          onClick: () => {
+            const frame = encodeReaction(emoji);
+            if (frame) void wsSend(frame);
+          },
+        }),
+      );
+    }
+    reactionBar.appendChild(
+      el("button", {
+        type: "button",
+        className: "wt-react-btn",
+        "data-active": state.emojiPickerOpen ? "true" : "false",
+        "aria-label": tr("btn.emojiPicker"),
+        title: tr("btn.emojiPicker"),
+        innerHTML: SMILE_SVG,
+        onClick: () => {
+          state.emojiPickerOpen = !state.emojiPickerOpen;
+          notifyUI();
+        },
+      }),
+    );
+
+    let emojiPanel = null;
+    if (state.emojiPickerOpen) {
+      const modeSeg = el("div", { className: "wt-emoji-seg" }, [
+        el("button", {
+          type: "button",
+          className: "wt-emoji-seg-btn",
+          "data-active": state.emojiMode === "reaction" ? "true" : "false",
+          textContent: tr("emoji.mode.reaction"),
+          onClick: () => {
+            state.emojiMode = "reaction";
+            notifyUI();
+          },
+        }),
+        el("button", {
+          type: "button",
+          className: "wt-emoji-seg-btn",
+          "data-active": state.emojiMode === "chat" ? "true" : "false",
+          textContent: tr("emoji.mode.chat"),
+          onClick: () => {
+            state.emojiMode = "chat";
+            notifyUI();
+          },
+        }),
+      ]);
+
+      const catTabs = el("div", { className: "wt-emoji-cats" });
+      let activeGroup = EMOJI_GROUPS[0];
+      for (const grp of EMOJI_GROUPS) {
+        if (grp.id === state.emojiGroupId) activeGroup = grp;
+        catTabs.appendChild(
+          el("button", {
+            type: "button",
+            className: "wt-emoji-cat-btn",
+            "data-active": grp.id === state.emojiGroupId ? "true" : "false",
+            textContent: tr(grp.labelKey),
+            onClick: () => {
+              state.emojiGroupId = grp.id;
+              notifyUI();
+            },
+          }),
+        );
+      }
+
+      const grid = el("div", { className: "wt-emoji-grid" });
+      for (const emoji of activeGroup.items) {
+        grid.appendChild(
+          el("button", {
+            type: "button",
+            className: "wt-emoji-cell",
+            textContent: emoji,
+            onClick: () => {
+              if (state.emojiMode === "reaction") {
+                const frame = encodeReaction(emoji);
+                if (frame) void wsSend(frame);
+              } else {
+                state.chatDraft = `${chatInput.value}${emoji}`;
+                chatInput.value = state.chatDraft;
+                chatInput.focus();
+              }
+            },
+          }),
+        );
+      }
+
+      emojiPanel = el("div", { className: "wt-emoji-panel" }, [
+        modeSeg,
+        catTabs,
+        grid,
+      ]);
+    }
+
+    return { reactionBar, emojiPanel };
+  }
+
+  function renderWorkspace(container, theme = "dark") {
+    const savedFocus = captureFocusedInput(container);
+    const root = el("div", {
+      className: "wt-root",
+      "data-surface": "workspace",
+      "data-theme": theme || "dark",
+      "data-testid": "watch-together-workspace",
+    });
+
+    // 1. Top Screening Room Status Strip
+    const roomBadge = buildRoomBadge();
+    const rolePill = el("span", {
+      className: "wt-pill",
+      "data-tone": state.isHost ? "host" : undefined,
+      textContent: state.isHost ? tr("status.host") : tr("status.guest"),
+    });
+    const rttText = el("span", {
+      className: "wt-telemetry",
+      "data-wt-role": "rtt",
+      textContent: tr("status.rtt", {
+        rtt: Math.round(clockSync.getRttMs()),
+        drift: state.lastDriftSec.toFixed(2),
+      }),
+    });
+
+    const barRightChildren = [];
+    if (state.isHost && state.preferredShareHost) {
+      barRightChildren.push(
+        el("span", {
+          className: "wt-pill",
+          textContent: tr("room.preferredNic", { host: state.preferredShareHost }),
+        }),
+      );
+    }
+    barRightChildren.push(
+      el("button", {
+        type: "button",
+        className: "wt-btn wt-btn-danger wt-btn-sm",
+        textContent: tr("room.leaveRoom"),
+        onClick: () => {
+          void disconnect(false);
+        },
+      }),
+    );
+
+    const topBar = el("div", { className: "wt-ws-bar" }, [
+      el("div", { className: "wt-row" }, [roomBadge, rolePill, rttText]),
+      el("div", { className: "wt-row" }, barRightChildren),
+    ]);
+    root.appendChild(topBar);
+
+    // 2. Left Stage Column (Host Picker OR Guest Waiting Room)
+    const stageCol = el("div", { className: "wt-ws-stage" });
+
+    if (state.isHost) {
+      const showUrlInput = state.workspaceUrlOpen || Boolean(state.onlineUrlDraft.trim());
+      const onlineInput = el("input", {
+        type: "text",
+        className: "wt-input wt-input-mono",
+        "data-wt-focus": "ws-online-url",
+        placeholder: tr("field.onlineUrlPlaceholder"),
+        value: state.onlineUrlDraft,
+        onInput: (e) => {
+          state.onlineUrlDraft = e.target.value;
+        },
+      });
+      const triggerOnline = () => {
+        void broadcastOnlineVideo(onlineInput.value, "", true);
+      };
+      onlineInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          triggerOnline();
+        }
+      });
+
+      const heroChildren = [
+        el("div", { className: "wt-ws-icon-tile", innerHTML: FILM_SVG }),
+        el("h2", { className: "wt-ws-hero-title", textContent: tr("room.hostHeroTitle") }),
+        el("p", { className: "wt-ws-hero-desc", textContent: tr("room.hostHeroDesc") }),
+        el("div", { className: "wt-ws-actions" }, [
+          el(
+            "button",
+            {
+              type: "button",
+              className: "wt-btn wt-btn-primary wt-btn-cta",
+              onClick: () => {
+                void pickAndScreenLocalFile();
+              },
+            },
+            [
+              el("span", { innerHTML: FOLDER_SVG }),
+              el("span", { textContent: tr("room.openLocalFile") }),
+            ],
+          ),
+          el(
+            "button",
+            {
+              type: "button",
+              className: "wt-btn wt-btn-cta",
+              onClick: () => {
+                state.workspaceUrlOpen = !state.workspaceUrlOpen;
+                notifyUI();
+                if (state.workspaceUrlOpen) {
+                  const inp = container.querySelector('[data-wt-focus="ws-online-url"]');
+                  if (inp && typeof inp.focus === "function") inp.focus();
+                }
+              },
+            },
+            [
+              el("span", { innerHTML: LINK_SVG }),
+              el("span", { textContent: tr("room.openOnlineUrl") }),
+            ],
+          ),
+        ]),
+      ];
+
+      if (showUrlInput) {
+        heroChildren.push(
+          el("div", { className: "wt-ws-url-form" }, [
+            onlineInput,
+            el("button", {
+              type: "button",
+              className: "wt-btn wt-btn-primary",
+              textContent: tr("btn.broadcastOnlinePlay"),
+              onClick: triggerOnline,
+            }),
+          ]),
+        );
+      }
+
+      heroChildren.push(
+        el("div", { className: "wt-ws-hero-foot" }, [
+          el("label", { className: "wt-switch-row", style: "flex:1;" }, [
+            el("span", { textContent: tr("field.autoShareOnSwitch") }),
+            el("input", {
+              type: "checkbox",
+              role: "switch",
+              className: "wt-switch",
+              checked: state.autoShareOnSwitch,
+              onChange: (e) => {
+                state.autoShareOnSwitch = Boolean(e.target.checked);
+                void savePrefs();
+                notifyUI();
+              },
+            }),
+          ]),
+        ]),
+      );
+
+      stageCol.appendChild(el("section", { className: "wt-ws-hero" }, heroChildren));
+
+      // Recent Playback Quick-Resume Strip
+      const recentCard = el("section", { className: "wt-ws-recent" }, [
+        el("div", { className: "wt-head" }, [
+          el("div", { className: "wt-row" }, [
+            el("span", { className: "wt-muted", innerHTML: CLOCK_SVG }),
+            el("h3", { className: "wt-title", textContent: tr("room.recentTitle") }),
+          ]),
+        ]),
+      ]);
+
+      if (state.recentHistory.length === 0) {
+        recentCard.appendChild(
+          el("div", { className: "wt-muted", textContent: tr("room.recentEmpty") }),
+        );
+      } else {
+        const recentGrid = el("div", { className: "wt-ws-recent-grid" });
+        for (const entry of state.recentHistory.slice(0, 4)) {
+          const dur = Number(entry.duration) || 0;
+          const pos = Number(entry.last_position) || 0;
+          const pct = dur > 0 ? Math.min(100, Math.max(0, (pos / dur) * 100)) : 0;
+          const hasResume = pos > 1 && pct < 95;
+          const isOnline = /^https?:\/\//i.test(String(entry.path || ""));
+          recentGrid.appendChild(
+            el(
+              "button",
+              {
+                type: "button",
+                className: "wt-ws-recent-item",
+                title: entry.title || entry.path,
+                onClick: () => {
+                  if (isOnline) {
+                    void broadcastOnlineVideo(entry.path, entry.title || "", true, false);
+                  } else {
+                    void openAndShareLocalFile(entry.path, hasResume ? pos : 0);
+                  }
+                },
+              },
+              [
+                el("div", { className: "wt-row-between" }, [
+                  el("span", {
+                    className: "wt-ws-recent-title",
+                    textContent: entry.title || entry.path,
+                  }),
+                  el("span", { className: "wt-ws-recent-play" }, [
+                    el("span", { innerHTML: PLAY_SVG }),
+                    el("span", { textContent: tr("room.screenNow") }),
+                  ]),
+                ]),
+                el("div", { className: "wt-ws-recent-meta" }, [
+                  el("span", {
+                    textContent: hasResume
+                      ? tr("room.resumeAt", { time: formatClock(pos) })
+                      : tr("room.completed"),
+                  }),
+                  dur > 0 ? el("span", { textContent: formatClock(dur) }) : null,
+                ]),
+                hasResume
+                  ? el("div", { className: "wt-ws-progress" }, [
+                      el("div", {
+                        className: "wt-ws-progress-fill",
+                        style: `width:${pct.toFixed(1)}%`,
+                      }),
+                    ])
+                  : null,
+              ],
+            ),
+          );
+        }
+        recentCard.appendChild(recentGrid);
+      }
+      stageCol.appendChild(recentCard);
+    } else {
+      const hostMember = state.members.find((m) => m.is_host);
+      const hostName = (hostMember && hostMember.nickname) || tr("room.guestHostFallback");
+
+      const guestChildren = [
+        el("div", { className: "wt-ws-icon-tile", innerHTML: FILM_SVG }),
+        el("h2", {
+          className: "wt-ws-hero-title",
+          textContent: state.remoteStreamUrl
+            ? tr("room.guestNowScreening")
+            : tr("room.guestWaitingTitle", { host: hostName }),
+        }),
+        el("p", {
+          className: "wt-ws-hero-desc",
+          textContent: state.remoteStreamUrl
+            ? state.remoteMediaTitle || state.remoteStreamUrl
+            : tr("room.guestWaitingDesc"),
+        }),
+      ];
+
+      if (state.remoteStreamUrl) {
+        guestChildren.push(
+          el("div", { className: "wt-ws-actions" }, [
+            el(
+              "button",
+              {
+                type: "button",
+                className: "wt-btn wt-btn-primary wt-btn-cta",
+                onClick: () => {
+                  void loadSharedStream(state.remoteStreamUrl, state.remoteMediaTitle, true);
+                },
+              },
+              [
+                el("span", { innerHTML: PLAY_SVG }),
+                el("span", { textContent: tr("room.guestReturnPlayback") }),
+              ],
+            ),
+          ]),
+        );
+      } else if (state.autoLoadStream) {
+        guestChildren.push(
+          el("span", { className: "wt-pill", "data-tone": "live" }, [
+            el("span", { className: "wt-dot", "data-tone": "live" }),
+            el("span", { textContent: tr("room.guestAutoReady") }),
+          ]),
+        );
+      }
+
+      guestChildren.push(
+        el("div", { className: "wt-ws-hero-foot" }, [
+          el("label", { className: "wt-switch-row", style: "flex:1;" }, [
+            el("span", { textContent: tr("field.autoLoad") }),
+            el("input", {
+              type: "checkbox",
+              role: "switch",
+              className: "wt-switch",
+              checked: state.autoLoadStream,
+              onChange: (e) => {
+                state.autoLoadStream = Boolean(e.target.checked);
+                void savePrefs();
+                notifyUI();
+              },
+            }),
+          ]),
+        ]),
+      );
+
+      stageCol.appendChild(el("section", { className: "wt-ws-hero" }, guestChildren));
+    }
+
+    // 3. Right Side Column: Seated Members + Full-Height Pre-Movie Chat
+    const memberStrip = el("div", { className: "wt-ws-members-strip" });
+    for (const m of state.members) {
+      const chipChildren = [
+        m.is_host ? el("span", { className: "wt-crown", innerHTML: CROWN_SVG }) : null,
+        el("span", {
+          textContent:
+            m.client_id === state.clientId
+              ? tr("member.you", { name: m.nickname })
+              : m.nickname,
+        }),
+      ];
+      if (state.isHost && m.client_id !== state.clientId) {
+        chipChildren.push(
+          el("button", {
+            type: "button",
+            className: "wt-btn wt-btn-sm",
+            style: "height:20px;padding:0 6px;font-size:10.5px;",
+            textContent: tr("btn.makeHost"),
+            onClick: () => {
+              const frame = encodeTransferHost(m.client_id);
+              if (frame) void wsSend(frame);
+            },
+          }),
+        );
+      }
+      memberStrip.appendChild(el("span", { className: "wt-ws-member-chip" }, chipChildren));
+    }
+
+    const chatFeed = el("div", { className: "wt-ws-chat-feed" });
+    if (state.chat.length === 0) {
+      chatFeed.appendChild(
+        el("div", { className: "wt-muted", textContent: tr("chat.empty") }),
+      );
+    } else {
+      for (const line of state.chat) {
+        const isSelf = Boolean(state.clientId && line.fromId === state.clientId);
+        chatFeed.appendChild(
+          el("div", { className: "wt-ws-bubble-wrap", "data-self": isSelf ? "true" : "false" }, [
+            !isSelf
+              ? el("span", { className: "wt-ws-bubble-author", textContent: line.nickname })
+              : null,
+            el("div", { className: "wt-ws-bubble", textContent: line.text }),
+          ]),
+        );
+      }
+    }
+
+    const chatInput = el("input", {
+      type: "text",
+      className: "wt-input",
+      "data-wt-focus": "ws-chat-input",
+      placeholder: tr("chat.placeholder"),
+      value: state.chatDraft,
+      onInput: (e) => {
+        state.chatDraft = e.target.value;
+      },
+    });
+    const sendChatMsg = () => {
+      const frame = encodeChat(chatInput.value);
+      if (frame) {
+        chatInput.value = "";
+        state.chatDraft = "";
+        void wsSend(frame);
+      }
+    };
+    chatInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        sendChatMsg();
+      }
+    });
+
+    const { reactionBar, emojiPanel } = buildEmojiControls(chatInput);
+
+    const sideCol = el("aside", { className: "wt-ws-side" }, [
+      el("div", { className: "wt-head" }, [
+        el("h3", { className: "wt-title", textContent: tr("room.chatTitle") }),
+        el("span", {
+          className: "wt-muted",
+          textContent: tr("room.membersOnline", { count: state.members.length }),
+        }),
+      ]),
+      memberStrip,
+      el("div", { className: "wt-divider" }),
+      chatFeed,
+      el("div", { className: "wt-head" }, [
+        el("span", { className: "wt-muted", style: "font-size:11.5px;", textContent: tr("field.roomDanmaku") }),
+        el("input", {
+          type: "checkbox",
+          role: "switch",
+          className: "wt-switch",
+          "aria-label": tr("field.roomDanmaku"),
+          checked: state.showRoomDanmaku,
+          onChange: (e) => {
+            state.showRoomDanmaku = Boolean(e.target.checked);
+            void savePrefs();
+          },
+        }),
+      ]),
+      reactionBar,
+      emojiPanel,
+      el("div", { className: "wt-row" }, [
+        chatInput,
+        el("button", {
+          type: "button",
+          className: "wt-btn wt-btn-primary",
+          textContent: tr("btn.send"),
+          onClick: sendChatMsg,
+        }),
+      ]),
+    ]);
+
+    root.appendChild(el("div", { className: "wt-ws-grid" }, [stageCol, sideCol]));
+
+    container.textContent = "";
+    container.appendChild(root);
+    chatFeed.scrollTop = chatFeed.scrollHeight;
+    restoreFocusedInput(container, savedFocus);
+  }
+
   function renderInspector(container, surface = "inspector", theme = "dark") {
-    const isDialog = surface === "dialog";
+    const connected = state.status === "connected";
+    if (surface === "workspace" && connected) {
+      renderWorkspace(container, theme);
+      return;
+    }
+
+    const savedFocus = captureFocusedInput(container);
+    const isDialog = surface === "dialog" || surface === "workspace";
     const root = el("div", {
       className: "wt-root",
       "data-surface": isDialog ? "dialog" : "inspector",
       "data-theme": theme || "dark",
     });
-    const connected = state.status === "connected";
     const connecting = state.status === "connecting";
 
     // 1. Focused Disconnected Connection Form (Compact Grouped Cards)
@@ -1830,6 +2831,7 @@ export function activate(ctx) {
       ]),
       el("div", {
         className: "wt-telemetry",
+        "data-wt-role": "rtt",
         textContent: tr("status.rtt", {
           rtt: Math.round(clockSync.getRttMs()),
           drift: state.lastDriftSec.toFixed(2),
@@ -2010,6 +3012,30 @@ export function activate(ctx) {
               void startLocalShare();
             },
           }),
+        );
+      } else if (isDialog) {
+        shareCard.appendChild(el("div", { className: "wt-divider" }));
+        shareCard.appendChild(
+          el("div", { className: "wt-row" }, [
+            el("button", {
+              type: "button",
+              className: "wt-btn wt-btn-primary",
+              textContent: tr("room.openLocalFile"),
+              onClick: () => {
+                void pickAndScreenLocalFile();
+              },
+            }),
+            ctx.ui && typeof ctx.ui.openWorkspace === "function"
+              ? el("button", {
+                  type: "button",
+                  className: "wt-btn",
+                  textContent: tr("room.openWorkspace"),
+                  onClick: () => {
+                    ctx.ui.openWorkspace("watch-together-inspector");
+                  },
+                })
+              : null,
+          ]),
         );
       }
     } else {
@@ -2282,6 +3308,7 @@ export function activate(ctx) {
     container.textContent = "";
     container.appendChild(root);
     chatFeed.scrollTop = chatFeed.scrollHeight;
+    restoreFocusedInput(container, savedFocus);
   }
 
   function renderSettings(container, theme) {
@@ -2417,6 +3444,11 @@ export function activate(ctx) {
       uiListeners.add(paint);
       const unsubUpdate =
         api && typeof api.onUpdate === "function" ? api.onUpdate(paint) : null;
+      const initialSurface =
+        api && typeof api.getSurface === "function" ? api.getSurface() : "inspector";
+      if (initialSurface === "workspace" && state.status === "connected") {
+        void refreshRecentHistory();
+      }
       paint();
       return () => {
         disposed = true;

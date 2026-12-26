@@ -17,6 +17,7 @@ export interface AppSettings {
   watch_later_enabled: boolean;
   auto_play_next?: boolean;
   auto_scan_folder?: boolean;
+  keyframe_seek?: boolean;
   hwdec: string;
   gpu_api: string;
   screenshot_dir: string | null;

@@ -16,6 +16,7 @@ import type { PlatformInfo, PluginRecord } from "../types/ipc";
 import type { RegisteredPluginSlot } from "../types/plugin";
 import { LaunchHome } from "../views/LaunchHome";
 import { PlaybackStage } from "../views/PlaybackStage";
+import { PluginWorkspaceView } from "../views/PluginWorkspaceView";
 import { BROWSER_BOOKMARKLET_CODE, SettingsModal } from "../views/SettingsModal";
 import { TrayPopover } from "../views/TrayPopover";
 
@@ -969,5 +970,184 @@ describe("core UI views", () => {
     pendingSpy.mockRestore();
     openUrlSpy.mockRestore();
     openFileSpy.mockRestore();
+  });
+
+  it("renders LaunchHome active session banner and PluginWorkspaceView with macOS chrome and file drop", () => {
+    const onOpenActiveSession = vi.fn();
+    const session = {
+      pluginId: "watch-together",
+      slotId: "watch-together-inspector",
+      title: "Screening Room DHJGPR",
+      detail: "Host - 2 online",
+      icon: "users",
+      active: true,
+    };
+
+    const { unmount } = render(
+      wrap(
+        <LaunchHome
+          platform={MAC_PLATFORM}
+          history={[]}
+          pluginSlots={[]}
+          activeSession={session}
+          onPickFile={vi.fn()}
+          onOpenFile={vi.fn()}
+          onOpenUrl={vi.fn()}
+          onClearHistory={vi.fn()}
+          onOpenSettings={vi.fn()}
+          onInvokePluginSlot={vi.fn()}
+          onOpenActiveSession={onOpenActiveSession}
+        />
+      )
+    );
+
+    const banner = screen.getByTestId("home-active-session-banner");
+    expect(within(banner).getByText("Screening Room DHJGPR")).toBeInTheDocument();
+    fireEvent.click(within(banner).getByText("Return to room"));
+    expect(onOpenActiveSession).toHaveBeenCalledWith(session);
+    unmount();
+
+    const onReturnHome = vi.fn();
+    const onDropMediaPaths = vi.fn();
+    let mountedSurface: string | undefined;
+    const workspaceSlot: RegisteredPluginSlot = {
+      id: "watch-together-inspector",
+      pluginId: "watch-together",
+      slotType: "inspector-tab",
+      title: "Watch Together",
+      icon: "users",
+      translate: (k) => k,
+      mount(container, api) {
+        mountedSurface = api.getSurface?.();
+        container.textContent = "Screening Room Ready";
+      },
+    };
+
+    render(
+      wrap(
+        <PluginWorkspaceView
+          platform={MAC_PLATFORM}
+          slot={workspaceSlot}
+          onReturnHome={onReturnHome}
+          onOpenSettings={vi.fn()}
+          onDropMediaPaths={onDropMediaPaths}
+          onOpenUrl={vi.fn()}
+        />
+      )
+    );
+
+    expect(mountedSurface).toBe("workspace");
+    expect(screen.getByText("Screening Room Ready")).toBeInTheDocument();
+    const header = screen.getByRole("banner");
+    expect(header).toHaveClass("pl-[92px]");
+    fireEvent.click(screen.getByLabelText("Home"));
+    expect(onReturnHome).toHaveBeenCalledTimes(1);
+
+    const wsRoot = screen.getByTestId("plugin-workspace-view");
+    fireEvent.drop(wsRoot, {
+      dataTransfer: {
+        files: [{ name: "movie.mkv", path: "/movies/movie.mkv" }],
+        getData: () => "",
+      },
+    });
+    expect(onDropMediaPaths).toHaveBeenCalledWith(["/movies/movie.mkv"]);
+  });
+
+  it("supports keyframe backward/forward shortcuts, exact 1s seeks, seekbar Alt bubbling, and Playback toggle", async () => {
+    const onUpdateSettings = vi.fn();
+    const { unmount } = render(
+      wrap(
+        <SettingsModal
+          open
+          initialTab="playback"
+          settings={{ ...DEFAULT_SETTINGS, keyframe_seek: true }}
+          platform={MAC_PLATFORM}
+          plugins={[]}
+          pluginErrors={{}}
+          settingsSlots={[]}
+          onClose={vi.fn()}
+          onUpdateSettings={onUpdateSettings}
+          onTogglePlugin={vi.fn()}
+          onTogglePluginCapability={vi.fn()}
+          onInstallPlugin={vi.fn()}
+          onUninstallPlugin={vi.fn()}
+          onShowToast={vi.fn()}
+        />
+      )
+    );
+
+    const kfSwitch = screen.getByRole("switch", { name: "Fast keyframe seek" });
+    expect(kfSwitch).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(kfSwitch);
+    expect(onUpdateSettings).toHaveBeenCalledWith({ keyframe_seek: false });
+
+    fireEvent.click(screen.getByText("Keymaps"));
+    expect(screen.getByText("Previous keyframe")).toBeInTheDocument();
+    expect(screen.getByText("Next keyframe")).toBeInTheDocument();
+    expect(screen.getByTestId("keymap-btn-seekKeyframeBack")).toHaveTextContent("\u2325 \u2190");
+    expect(screen.getByTestId("keymap-btn-seekKeyframeForward")).toHaveTextContent("\u2325 \u2192");
+    unmount();
+
+    // Verify real App keyboard dispatch sends explicit mpv seek flags and bubbles Alt+Arrow from seekbar
+    const cmdSpy = vi.spyOn(ipc, "mpvCommand");
+    const settingsSpy = vi.spyOn(ipc, "settingsGet").mockResolvedValue({
+      ...DEFAULT_SETTINGS,
+      locale: "en",
+      keyframe_seek: true,
+    });
+    const pendingSpy = vi.spyOn(ipc, "appTakePendingOpenMedia").mockResolvedValue({
+      path: "/demo/keyframe_test.mkv",
+      start_time: 12,
+    });
+
+    render(<App />);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    });
+    cmdSpy.mockClear();
+
+    // Playing state: 5s seek uses relative+keyframes, 1s uses relative+exact, Alt+Left uses playing nudge
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(cmdSpy).toHaveBeenLastCalledWith(["seek", "5", "relative+keyframes"]);
+
+    fireEvent.keyDown(window, { key: "ArrowLeft", shiftKey: true });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(cmdSpy).toHaveBeenLastCalledWith(["seek", "-1", "relative+exact"]);
+
+    fireEvent.keyDown(window, { key: "ArrowRight", altKey: true });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(cmdSpy).toHaveBeenLastCalledWith(["seek", "0.05", "relative+keyframes"]);
+    expect(screen.getByText("Next keyframe")).toBeInTheDocument();
+
+    // Seekbar must not swallow Alt+ArrowLeft when focused
+    const seekbar = screen.getByRole("slider", { name: "Seek playback position" });
+    fireEvent.keyDown(seekbar, { key: "ArrowLeft", altKey: true });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(cmdSpy).toHaveBeenLastCalledWith(["seek", "-0.5", "relative+keyframes"]);
+    expect(screen.getByText("Previous keyframe")).toBeInTheDocument();
+
+    // Pause playback, then Alt+ArrowLeft uses fine -0.05s keyframe step
+    fireEvent.keyDown(window, { key: " ", code: "Space" });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    fireEvent.keyDown(window, { key: "ArrowLeft", altKey: true });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(cmdSpy).toHaveBeenLastCalledWith(["seek", "-0.05", "relative+keyframes"]);
+
+    cmdSpy.mockRestore();
+    settingsSpy.mockRestore();
+    pendingSpy.mockRestore();
   });
 });

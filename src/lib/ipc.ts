@@ -46,6 +46,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   watch_later_enabled: true,
   auto_play_next: true,
   auto_scan_folder: true,
+  keyframe_seek: true,
   hwdec: "auto-copy",
   gpu_api: "auto",
   screenshot_dir: null,
@@ -783,10 +784,27 @@ export const ipc = {
     } else if (cmd === "seek" && arg1 !== undefined) {
       const delta = Number(arg1);
       if (Number.isFinite(delta)) {
-        if (arg2 === "absolute") {
-          t.time_pos = Math.max(0, Math.min(t.duration || 0, delta));
+        const flags = (arg2 ?? "relative").split("+");
+        const isAbsolute = flags.includes("absolute");
+        const isKeyframes = flags.includes("keyframes");
+        const duration = t.duration || 0;
+        if (isAbsolute) {
+          const target = Math.max(0, Math.min(duration, delta));
+          t.time_pos = isKeyframes ? Math.floor(target / 5) * 5 : target;
+        } else if (isKeyframes && Math.abs(delta) < 1) {
+          const step = 5;
+          const next =
+            delta > 0
+              ? Math.floor(t.time_pos / step + 1e-6) * step + step
+              : Math.ceil(t.time_pos / step - 1e-6) * step - step;
+          t.time_pos = Math.max(0, Math.min(duration, next));
         } else {
-          t.time_pos = Math.max(0, Math.min(t.duration || 0, t.time_pos + delta));
+          const raw = Math.max(0, Math.min(duration, t.time_pos + delta));
+          t.time_pos = isKeyframes
+            ? delta >= 0
+              ? Math.min(duration, Math.ceil(raw / 5) * 5)
+              : Math.max(0, Math.floor(raw / 5) * 5)
+            : raw;
         }
       }
     } else if (cmd === "stop") {
@@ -1401,12 +1419,94 @@ export const ipc = {
       await invoke("plugin_ws_connect", { pluginId, connId, url });
       return;
     }
+    const demoParam =
+      typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("demo") : null;
+    if (demoParam === "room" || demoParam === "room-guest") {
+      return;
+    }
     throw new Error("WebSocket relay bridge requires desktop runtime or live relay.");
   },
 
   async pluginWsSend(pluginId: string, connId: string, payload: string): Promise<void> {
     if (isTauriRuntime()) {
       await invoke("plugin_ws_send", { pluginId, connId, payload });
+      return;
+    }
+    const demoParam =
+      typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("demo") : null;
+    if (demoParam !== "room" && demoParam !== "room-guest") {
+      return;
+    }
+    try {
+      const msg = JSON.parse(payload) as Record<string, unknown>;
+      const now = Date.now();
+      const sendMock = (frame: Record<string, unknown>) => {
+        const encoded = JSON.stringify(frame);
+        window.setTimeout(() => {
+          emitPreviewEvent("plugin-ws-message", {
+            plugin_id: pluginId,
+            conn_id: connId,
+            payload: encoded,
+            data: encoded,
+          });
+        }, 20);
+      };
+      if (msg.type === "join") {
+        const isGuest = demoParam === "room-guest";
+        const nick = String(msg.nickname || "Long");
+        const room = String(msg.room || "DHJGPR");
+        const members = isGuest
+          ? [
+              { client_id: "host-1", nickname: "Long", is_host: true, joined_at_ms: now - 40000 },
+              { client_id: "self-2", nickname: nick, is_host: false, joined_at_ms: now },
+            ]
+          : [
+              { client_id: "self-1", nickname: nick, is_host: true, joined_at_ms: now - 40000 },
+              { client_id: "peer-2", nickname: "Piggy", is_host: false, joined_at_ms: now - 12000 },
+            ];
+        sendMock({
+          type: "welcome",
+          client_id: isGuest ? "self-2" : "self-1",
+          room,
+          is_host: !isGuest,
+          host_id: isGuest ? "host-1" : "self-1",
+          members,
+          state: {
+            position: 0,
+            paused: true,
+            rate: 1,
+            updated_at_ms: now,
+            media_title: "",
+            stream_url: null,
+          },
+          stream_url: null,
+          media_title: "",
+        });
+      } else if (msg.type === "ping") {
+        sendMock({
+          type: "pong",
+          client_ts_ms: Number(msg.client_ts_ms) || now,
+          server_ts_ms: now + 18,
+        });
+      } else if (msg.type === "chat") {
+        sendMock({
+          type: "chat",
+          from_id: demoParam === "room-guest" ? "self-2" : "self-1",
+          nickname: "Long",
+          text: String(msg.text || ""),
+          server_ts_ms: now,
+        });
+      } else if (msg.type === "reaction") {
+        sendMock({
+          type: "reaction",
+          from_id: demoParam === "room-guest" ? "self-2" : "self-1",
+          nickname: "Long",
+          emoji: String(msg.emoji || ""),
+          server_ts_ms: now,
+        });
+      }
+    } catch {
+      // Ignore malformed preview payload
     }
   },
 

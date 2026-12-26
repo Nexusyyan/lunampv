@@ -1,5 +1,6 @@
 import type {
   BenchmarkReport,
+  HistoryEntry,
   HttpFetchRequest,
   HttpFetchResponse,
   HttpShareInfo,
@@ -13,7 +14,16 @@ import type {
 
 export type ToastTone = "info" | "success" | "warning" | "danger" | "error";
 
-export type PluginMountSurface = "cinema" | "dialog" | "settings";
+export type PluginMountSurface = "cinema" | "dialog" | "settings" | "workspace";
+
+export interface PluginActiveSession {
+  pluginId: string;
+  slotId: string;
+  title: string;
+  detail?: string;
+  icon?: string;
+  active?: boolean;
+}
 
 export interface PluginUrlOpenOptions {
   sourceUrl?: string;
@@ -88,6 +98,9 @@ export interface LunaPluginContext {
       options?: string | PluginUrlOpenOptions
     ): Promise<void>;
     openMedia?(url: string, options?: { startTime?: number; title?: string }): Promise<void>;
+    openLocalFile?(path: string, startTime?: number): Promise<void>;
+    pickMediaFile?(): Promise<string | null>;
+    getRecentHistory?(): Promise<HistoryEntry[]>;
     getCanonicalSourceUrl?(): string | null;
     registerUrlResolver?(handler: PluginUrlResolverHandler): () => void;
     runBenchmark(durationSecs?: number): Promise<BenchmarkReport>;
@@ -125,6 +138,9 @@ export interface LunaPluginContext {
     showToast(message: string, tone?: ToastTone): void;
     openDrawerTab(slotId: string): void;
     closeDrawer(): void;
+    openWorkspace?(slotId: string): void;
+    closeWorkspace?(): void;
+    setActiveSession?(session: Omit<PluginActiveSession, "pluginId"> | null): void;
     setTrayStatus(status: string | { text: string; active?: boolean } | null): void;
     registerSlot(slotType: PluginSlotType, descriptor: PluginSlotDescriptor): () => void;
     updateSlot(

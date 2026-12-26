@@ -716,6 +716,14 @@ export function SettingsModal({
                   />
                 </SettingRow>
 
+                <SettingRow title={t("settings.playback.keyframeSeek")}>
+                  <Switch
+                    checked={settings.keyframe_seek ?? true}
+                    ariaLabel={t("settings.playback.keyframeSeek")}
+                    onChange={(checked) => onUpdateSettings({ keyframe_seek: checked })}
+                  />
+                </SettingRow>
+
                 <SettingRow title={t("settings.playback.autoPlayNext")}>
                   <Switch
                     checked={settings.auto_play_next ?? true}

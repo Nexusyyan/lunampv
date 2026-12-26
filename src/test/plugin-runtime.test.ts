@@ -586,4 +586,93 @@ describe("PluginRuntime SDK v1", () => {
     await expect(host.dispatchRpc("mpv.command", [["stop"]])).rejects.toThrow("Permission denied");
     host.dispose();
   });
+
+  it("supports workspace lifecycle, active sessions, and local media picker bridges", async () => {
+    const openedWorkspaces: string[] = [];
+    let closedWorkspaces = 0;
+    const openedLocals: Array<{ path: string; startTime?: number }> = [];
+    const mockHistory = [
+      {
+        path: "/movies/night.mp4",
+        title: "Night Film",
+        last_position: 120,
+        duration: 3600,
+        updated_at: "2026-12-26T00:00:00Z",
+      },
+    ];
+
+    const runtime = new PluginRuntime({
+      onShowToast: () => {},
+      onOpenDrawerTab: () => {},
+      onCloseDrawer: () => {},
+      onOpenWorkspace: (slotId) => openedWorkspaces.push(slotId),
+      onCloseWorkspace: () => {
+        closedWorkspaces += 1;
+      },
+      onPickMediaFile: async () => "/movies/picked.mkv",
+      onOpenLocalFile: async (filePath, startTime) => {
+        openedLocals.push({ path: filePath, startTime });
+      },
+      onGetRecentHistory: async () => mockHistory,
+    });
+
+    const record: PluginRecord = {
+      id: "screening-test",
+      name: "Screening Test",
+      version: "1.0.0",
+      description: "Screening room test plugin",
+      author: "LunaMPV",
+      api_version: "1.0",
+      entry: "index.js",
+      slots: ["inspector-tab"],
+      capabilities: ["mpv"],
+      granted_capabilities: ["mpv"],
+      enabled: true,
+      builtin: true,
+      root_dir: "plugins/screening-test",
+      bundled_files: ["index.js"],
+      declared_locales: {},
+      module_sources: {
+        "index.js": `
+          export async function activate(ctx) {
+            ctx.ui.registerSlot("inspector-tab", {
+              id: "screening-slot",
+              title: "Room",
+              icon: "users",
+            });
+            ctx.ui.setActiveSession({
+              slotId: "screening-slot",
+              title: "Screening Room ABC123",
+              detail: "Host - 2 online",
+            });
+            ctx.ui.openWorkspace("screening-slot");
+            const picked = await ctx.mpv.pickMediaFile();
+            const recent = await ctx.mpv.getRecentHistory();
+            if (picked && recent.length === 1) {
+              await ctx.mpv.openLocalFile(picked, 30);
+            }
+            return () => {
+              ctx.ui.setActiveSession(null);
+              ctx.ui.closeWorkspace();
+            };
+          }
+        `,
+      },
+    };
+
+    await runtime.syncPlugins([record]);
+    expect(runtime.getPluginError("screening-test")).toBeUndefined();
+    expect(openedWorkspaces).toEqual(["screening-slot"]);
+    expect(openedLocals).toEqual([{ path: "/movies/picked.mkv", startTime: 30 }]);
+    expect(runtime.getPrimaryActiveSession()).toMatchObject({
+      pluginId: "screening-test",
+      slotId: "screening-slot",
+      title: "Screening Room ABC123",
+      icon: "users",
+    });
+
+    await runtime.syncPlugins([{ ...record, enabled: false }]);
+    expect(runtime.getPrimaryActiveSession()).toBeNull();
+    expect(closedWorkspaces).toBe(1);
+  });
 });

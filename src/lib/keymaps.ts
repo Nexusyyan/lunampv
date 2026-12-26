@@ -6,6 +6,8 @@ export type KeymapAction =
   | "seekForward5"
   | "seekBack1"
   | "seekForward1"
+  | "seekKeyframeBack"
+  | "seekKeyframeForward"
   | "volumeUp"
   | "volumeDown"
   | "mute"
@@ -49,6 +51,8 @@ const REPEATABLE_ACTIONS = new Set<KeymapAction>([
   "seekForward5",
   "seekBack1",
   "seekForward1",
+  "seekKeyframeBack",
+  "seekKeyframeForward",
   "volumeUp",
   "volumeDown",
   "speedDown",
@@ -71,6 +75,10 @@ function noMods(e: KeyboardEventLike): boolean {
 
 function onlyShift(e: KeyboardEventLike): boolean {
   return Boolean(e.shiftKey) && !e.ctrlKey && !e.metaKey && !e.altKey;
+}
+
+function onlyAlt(e: KeyboardEventLike): boolean {
+  return Boolean(e.altKey) && !e.ctrlKey && !e.metaKey && !e.shiftKey;
 }
 
 function keyLower(e: KeyboardEventLike): string {
@@ -107,6 +115,18 @@ export const IINA_BINDINGS: KeyBindingSpec[] = [
     labelKey: "keymap.seekForward1",
     displayKey: "Shift + Right",
     match: (e) => e.key === "ArrowRight" && onlyShift(e),
+  },
+  {
+    action: "seekKeyframeBack",
+    labelKey: "keymap.seekKeyframeBack",
+    displayKey: "Alt + Left",
+    match: (e) => e.key === "ArrowLeft" && onlyAlt(e),
+  },
+  {
+    action: "seekKeyframeForward",
+    labelKey: "keymap.seekKeyframeForward",
+    displayKey: "Alt + Right",
+    match: (e) => e.key === "ArrowRight" && onlyAlt(e),
   },
   {
     action: "volumeUp",
@@ -254,6 +274,18 @@ export const POTPLAYER_BINDINGS: KeyBindingSpec[] = [
     labelKey: "keymap.seekForward1",
     displayKey: "Shift + Right",
     match: (e) => e.key === "ArrowRight" && onlyShift(e),
+  },
+  {
+    action: "seekKeyframeBack",
+    labelKey: "keymap.seekKeyframeBack",
+    displayKey: "Alt + Left",
+    match: (e) => e.key === "ArrowLeft" && onlyAlt(e),
+  },
+  {
+    action: "seekKeyframeForward",
+    labelKey: "keymap.seekKeyframeForward",
+    displayKey: "Alt + Right",
+    match: (e) => e.key === "ArrowRight" && onlyAlt(e),
   },
   {
     action: "volumeUp",

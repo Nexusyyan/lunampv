@@ -99,6 +99,7 @@ interface PlaybackStageProps {
   onOpenSettings: (tab?: SettingsTabId) => void;
   onTogglePlay: () => void;
   onSeekTo: (seconds: number) => void;
+  onSeekRelative?: (delta: number, exact?: boolean) => void;
   onSetVolume: (volume: number) => void;
   onToggleMute: () => void;
   onSetSpeed: (speed: number) => void;
@@ -154,6 +155,7 @@ export function PlaybackStage({
   onOpenSettings,
   onTogglePlay,
   onSeekTo,
+  onSeekRelative,
   onSetVolume,
   onToggleMute,
   onSetSpeed,
@@ -498,16 +500,26 @@ export function PlaybackStage({
 
   const handleSeekBarKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (telemetry.duration <= 0) return;
-    const step = event.shiftKey ? 1 : 5;
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    const isFine = Boolean(event.shiftKey);
+    const step = isFine ? 1 : 5;
     if (event.key === "ArrowLeft") {
       event.preventDefault();
       event.stopPropagation();
-      onSeekTo(Math.max(0, telemetry.time_pos - step));
+      if (onSeekRelative) {
+        onSeekRelative(-step, isFine);
+      } else {
+        onSeekTo(Math.max(0, telemetry.time_pos - step));
+      }
       wakeHud();
     } else if (event.key === "ArrowRight") {
       event.preventDefault();
       event.stopPropagation();
-      onSeekTo(Math.min(telemetry.duration, telemetry.time_pos + step));
+      if (onSeekRelative) {
+        onSeekRelative(step, isFine);
+      } else {
+        onSeekTo(Math.min(telemetry.duration, telemetry.time_pos + step));
+      }
       wakeHud();
     } else if (event.key === "Home") {
       event.preventDefault();

@@ -210,6 +210,9 @@ pub struct SettingsUpdateArgs {
     /// Enable auto-scanning sibling folder episodes when opening local files.
     #[arg(long)]
     pub auto_scan_folder: Option<bool>,
+    /// Snap 5s relative seeks and timeline clicks to nearest keyframes for instant seeking.
+    #[arg(long)]
+    pub keyframe_seek: Option<bool>,
     /// Default volume (0-150).
     #[arg(long)]
     pub volume: Option<f64>,
@@ -780,6 +783,7 @@ impl AgentCore {
             watch_later_enabled: req.watch_later_enabled,
             auto_play_next: req.auto_play_next,
             auto_scan_folder: req.auto_scan_folder,
+            keyframe_seek: req.keyframe_seek,
             volume: req.volume,
             speed: req.speed,
             muted: req.muted,
@@ -1154,6 +1158,7 @@ fn redact_settings_summary(settings: &AppSettings) -> Value {
         "watch_later_enabled": settings.watch_later_enabled,
         "auto_play_next": settings.auto_play_next,
         "auto_scan_folder": settings.auto_scan_folder,
+        "keyframe_seek": settings.keyframe_seek,
         "hwdec": settings.hwdec,
         "gpu_api": settings.gpu_api,
         "has_screenshot_dir": settings.screenshot_dir.is_some(),

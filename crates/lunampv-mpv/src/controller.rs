@@ -698,18 +698,27 @@ impl MpvInstance {
         }
     }
 
-    fn drain_events(&self, timeout_secs: f64) {
+    fn drain_events(&self, timeout_secs: f64) -> bool {
+        let mut saw_state_change = false;
+        let is_state_event = |id: c_int| matches!(id, 7 | 8 | 20 | 21);
         unsafe {
             let ev = (self.api.wait_event)(self.handle, timeout_secs);
             if !ev.is_null() && (*ev).event_id != 0 {
+                if is_state_event((*ev).event_id) {
+                    saw_state_change = true;
+                }
                 loop {
                     let next = (self.api.wait_event)(self.handle, 0.0);
                     if next.is_null() || (*next).event_id == 0 {
                         break;
                     }
+                    if is_state_event((*next).event_id) {
+                        saw_state_change = true;
+                    }
                 }
             }
         }
+        saw_state_change
     }
 }
 
@@ -1124,9 +1133,11 @@ fn worker_loop(
     let mut active_bench: Option<ActiveBench> = None;
     let mut last_snapshot_at = Instant::now();
     let mut last_active_playback = false;
+    let mut pending_event_refresh = false;
 
     loop {
-        let mut mutated = false;
+        let mut mutated = pending_event_refresh;
+        pending_event_refresh = false;
         while let Ok(msg) = rx.try_recv() {
             match msg {
                 WorkerMsg::OpenFile {
@@ -1311,6 +1322,8 @@ fn worker_loop(
             update_snapshot(&snapshot, &active_gen, worker_gen, current);
         }
 
-        inst.drain_events(0.04);
+        if inst.drain_events(0.04) {
+            pending_event_refresh = true;
+        }
     }
 }

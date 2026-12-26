@@ -92,6 +92,8 @@ pub struct AppSettings {
     pub auto_play_next: bool,
     #[serde(default = "default_true", alias = "autoScanFolder")]
     pub auto_scan_folder: bool,
+    #[serde(default = "default_true", alias = "keyframeSeek")]
+    pub keyframe_seek: bool,
     #[serde(default = "default_hwdec")]
     pub hwdec: String,
     #[serde(default = "default_gpu_api", alias = "gpuApi")]
@@ -138,6 +140,7 @@ impl Default for AppSettings {
             watch_later_enabled: true,
             auto_play_next: true,
             auto_scan_folder: true,
+            keyframe_seek: true,
             hwdec: default_hwdec(),
             gpu_api: default_gpu_api(),
             screenshot_dir: None,
@@ -185,6 +188,8 @@ pub struct SettingsPatch {
     pub auto_play_next: Option<bool>,
     #[serde(alias = "autoScanFolder")]
     pub auto_scan_folder: Option<bool>,
+    #[serde(alias = "keyframeSeek")]
+    pub keyframe_seek: Option<bool>,
     pub hwdec: Option<String>,
     #[serde(alias = "gpuApi")]
     pub gpu_api: Option<String>,
@@ -246,6 +251,9 @@ impl AppSettings {
         }
         if let Some(v) = patch.auto_scan_folder {
             self.auto_scan_folder = v;
+        }
+        if let Some(v) = patch.keyframe_seek {
+            self.keyframe_seek = v;
         }
         if let Some(v) = patch.hwdec {
             self.hwdec = v;
