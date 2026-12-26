@@ -276,8 +276,14 @@ function main() {
     run("bash", [localSignScript, appBundle]);
   } else {
     const identity = resolveSigningIdentity(opts.identity);
+    const entitlementsPath = path.join(ROOT, "src-tauri", "Entitlements.plist");
     run("codesign", ["--force", "--sign", identity, libmpvDst]);
-    run("codesign", ["--force", "--deep", "--sign", identity, appBundle]);
+    const appSignArgs = ["--force"];
+    if (fs.existsSync(entitlementsPath)) {
+      appSignArgs.push("--entitlements", entitlementsPath);
+    }
+    appSignArgs.push("--sign", identity, appBundle);
+    run("codesign", appSignArgs);
     run("codesign", ["--verify", "--deep", "--strict", "--verbose=2", appBundle]);
   }
 

@@ -6,6 +6,8 @@
 set -euo pipefail
 
 APP_PATH="${1:-target/release/bundle/macos/LunaMPV.app}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ENTITLEMENTS_PATH="${MACOS_CODESIGN_ENTITLEMENTS:-${SCRIPT_DIR}/../src-tauri/Entitlements.plist}"
 P12_PATH="${MACOS_CODESIGN_P12:-${HOME}/.config/nexusyyan-codesign/nexusyyan-codesign.p12}"
 KC_SERVICE="${MACOS_CODESIGN_KEYCHAIN_SERVICE:-nexusyyan-codesign-p12-pass}"
 KC_ACCOUNT="${MACOS_CODESIGN_KEYCHAIN_ACCOUNT:-nexusyyan-codesign}"
@@ -16,6 +18,12 @@ if [ ! -d "${APP_PATH}" ]; then
   exit 1
 fi
 
+if [ ! -f "${ENTITLEMENTS_PATH}" ]; then
+  echo "Entitlements file not found: ${ENTITLEMENTS_PATH}" >&2
+  exit 1
+fi
+plutil -lint "${ENTITLEMENTS_PATH}" >/dev/null
+
 if [ ! -f "${P12_PATH}" ]; then
   echo "Local P12 not found at ${P12_PATH}; falling back to ad-hoc signing."
   for dylib in "${APP_PATH}/Contents/Frameworks/"*.dylib; do
@@ -23,7 +31,7 @@ if [ ! -f "${P12_PATH}" ]; then
       codesign --force --sign - "${dylib}"
     fi
   done
-  codesign --force --deep --sign - "${APP_PATH}"
+  codesign --force --entitlements "${ENTITLEMENTS_PATH}" --sign - "${APP_PATH}"
   codesign --verify --deep --strict --verbose=2 "${APP_PATH}"
   exit 0
 fi
@@ -80,9 +88,16 @@ for dylib in "${APP_PATH}/Contents/Frameworks/"*.dylib; do
   fi
 done
 
-codesign --force --deep --options runtime --timestamp=none \
+codesign --force --options runtime --timestamp=none \
+  --entitlements "${ENTITLEMENTS_PATH}" \
   --keychain "${TMP_KC}" --sign "${SIGN_HASH}" "${APP_PATH}"
 codesign --verify --deep --strict --verbose=2 "${APP_PATH}"
+
+ENT_OUT="$(codesign -d --entitlements - --xml "${APP_PATH}" 2>/dev/null || true)"
+if ! printf '%s' "${ENT_OUT}" | grep -q 'com.apple.security.cs.disable-library-validation'; then
+  echo "Signed app is missing com.apple.security.cs.disable-library-validation entitlement!" >&2
+  exit 1
+fi
 
 REQ_OUT="$(codesign -d -r - "${APP_PATH}" 2>&1)"
 if ! printf '%s' "${REQ_OUT}" | grep -q 'certificate leaf ='; then
