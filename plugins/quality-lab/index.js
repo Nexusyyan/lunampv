@@ -588,7 +588,8 @@ const PLUGIN_CSS = `
   font-variant-numeric: tabular-nums;
   font-feature-settings: "tnum" 1;
   color: var(--color-cinema-text-primary, #f8fafc);
-  word-break: break-all;
+  overflow-wrap: anywhere;
+  word-break: normal;
 }
 .ql-metric-val[data-tone="ok"] {
   color: var(--color-dark-success, #4ade80);
