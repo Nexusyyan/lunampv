@@ -196,7 +196,7 @@ export function CinemaContextMenu({
           left: `${coords ? coords.left : position.x}px`,
           top: `${coords ? coords.top : position.y}px`,
         }}
-        className="luna-cinema-popover luna-cinema-drawer-blur fixed min-w-[248px] max-h-[calc(100vh-24px)] overflow-y-auto luna-scroll p-1.5 flex flex-col gap-0.5 text-[#f8fafc] select-none"
+        className="luna-cinema-popover luna-cinema-drawer-blur fixed min-w-[248px] max-h-[calc(100vh-24px)] overflow-y-auto luna-scroll p-1.5 flex flex-col gap-0.5 text-[var(--cinema-text-primary)] select-none"
       >
         <MenuItem
           icon={paused ? <Play size={14} /> : <Pause size={14} />}
@@ -230,7 +230,7 @@ export function CinemaContextMenu({
 
         {/* Inline compact speed selector row */}
         <div className="px-2 py-1.5 flex flex-col gap-1">
-          <div className="text-[11px] font-medium text-[#94a3b8]">{t("stage.speed")}</div>
+          <div className="text-[11px] font-medium text-[var(--cinema-text-muted)]">{t("stage.speed")}</div>
           <div className="grid grid-cols-5 gap-1">
             {QUICK_SPEEDS.map((spd) => {
               const selected = Math.abs(speed - spd) < 0.02;
@@ -244,8 +244,8 @@ export function CinemaContextMenu({
                   className={cn(
                     "h-6 rounded-[var(--radius-xs)] border-0 luna-telemetry text-[11px] cursor-pointer",
                     selected
-                      ? "bg-[var(--color-dark-accent)] text-[var(--color-dark-on-accent)] font-semibold"
-                      : "bg-white/6 text-[#cbd5e1] hover:bg-white/14 hover:text-[#f8fafc]"
+                      ? "bg-[var(--cinema-accent)] text-[var(--cinema-on-accent)] font-semibold"
+                      : "bg-[var(--cinema-surface-item)] text-[var(--cinema-text-secondary)] hover:bg-[var(--cinema-surface-hover)] hover:text-[var(--cinema-text-primary)]"
                   )}
                 >
                   {formatSpeed(spd)}
@@ -323,7 +323,7 @@ export function CinemaContextMenu({
 }
 
 function MenuDivider() {
-  return <div role="separator" className="my-1 h-[1px] bg-white/10" />;
+  return <div role="separator" className="my-1 h-[1px] bg-[var(--cinema-hairline-soft)]" />;
 }
 
 function MenuItem({
@@ -345,20 +345,20 @@ function MenuItem({
       role="menuitem"
       onClick={onClick}
       className={cn(
-        "w-full h-8 px-2.5 rounded-[var(--radius-sm)] border-0 bg-transparent flex items-center justify-between gap-3 text-[12.5px] text-left cursor-pointer focus-visible:outline-none focus-visible:bg-white/14",
+        "w-full h-8 px-2.5 rounded-[var(--radius-sm)] border-0 bg-transparent flex items-center justify-between gap-3 text-[12.5px] text-left cursor-pointer focus-visible:outline-none focus-visible:bg-[var(--cinema-surface-hover)]",
         checked
-          ? "text-[var(--color-dark-accent)] bg-white/8 hover:bg-white/14"
-          : "text-[#f8fafc] hover:bg-white/12"
+          ? "text-[var(--cinema-accent)] bg-[var(--cinema-surface-active)] hover:bg-[var(--cinema-surface-hover)]"
+          : "text-[var(--cinema-text-primary)] hover:bg-[var(--cinema-surface-hover)]"
       )}
     >
       <span className="flex items-center gap-2 min-w-0">
-        <span className="text-[#94a3b8] shrink-0 flex items-center">{icon}</span>
+        <span className="text-[var(--cinema-text-muted)] shrink-0 flex items-center">{icon}</span>
         <span className="truncate">{label}</span>
       </span>
       <span className="flex items-center gap-1.5 shrink-0">
-        {checked && <Check size={13} className="text-[var(--color-dark-accent)]" />}
+        {checked && <Check size={13} className="text-[var(--cinema-accent)]" />}
         {shortcut && (
-          <kbd className="luna-telemetry text-[11px] text-[#94a3b8]">{shortcut}</kbd>
+          <kbd className="luna-telemetry text-[11px] text-[var(--cinema-text-muted)]">{shortcut}</kbd>
         )}
       </span>
     </button>

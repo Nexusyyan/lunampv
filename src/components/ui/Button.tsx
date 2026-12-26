@@ -37,8 +37,8 @@ export function Button({
           "bg-[var(--luna-danger)] text-[var(--luna-on-accent)] hover:opacity-90",
         variant === "cinema" &&
           (active
-            ? "bg-white/18 text-[var(--color-dark-accent)]"
-            : "bg-transparent text-[var(--color-cinema-text-primary)] hover:bg-white/12"),
+            ? "bg-[var(--cinema-surface-active,rgba(255,255,255,0.18))] text-[var(--cinema-accent,var(--color-dark-accent))]"
+            : "bg-transparent text-[var(--cinema-text-primary,var(--color-cinema-text-primary))] hover:bg-[var(--cinema-surface-hover,rgba(255,255,255,0.12))]"),
         active &&
           variant === "ghost" &&
           "bg-[var(--luna-surface-hover)] text-[var(--luna-text-primary)]",

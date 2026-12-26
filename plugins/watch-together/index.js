@@ -105,28 +105,39 @@ const PLUGIN_CSS = `
   min-height: 0;
   gap: 14px;
 }
+.wt-root[data-theme="light"] {
+  --wt-card-bg: rgba(15, 23, 42, 0.035);
+  --wt-card-border: rgba(15, 23, 42, 0.11);
+  --wt-input-bg: rgba(255, 255, 255, 0.92);
+  --wt-input-border: rgba(15, 23, 42, 0.16);
+  --wt-focus-ring: rgba(37, 99, 235, 0.15);
+  --wt-text: var(--color-light-text-primary, #0f172a);
+  --wt-text-sub: var(--color-light-text-secondary, #334155);
+  --wt-text-muted: var(--color-light-text-muted, #475569);
+  --wt-accent: var(--color-light-accent, #2563eb);
+  --wt-accent-hover: var(--color-light-accent-hover, #1d4ed8);
+  --wt-on-accent: var(--color-light-on-accent, #ffffff);
+  --wt-btn-bg: rgba(255, 255, 255, 0.92);
+  --wt-btn-hover: var(--color-light-surface-subtle, #edf1f7);
+  --wt-btn-border: rgba(15, 23, 42, 0.12);
+  --wt-switch-off: rgba(148, 163, 184, 0.42);
+}
 .wt-root[data-surface="settings"][data-theme="light"],
-.wt-root[data-surface="dialog"][data-theme="light"],
-.wt-root[data-surface="workspace"][data-theme="light"] {
+.wt-root[data-surface="dialog"][data-theme="light"] {
   --wt-card-bg: var(--color-light-canvas, #f4f6fa);
   --wt-card-border: var(--color-light-border, #dce3ee);
   --wt-input-bg: var(--color-light-surface, #ffffff);
   --wt-input-border: var(--color-light-border-strong, #c2cdde);
-  --wt-focus-ring: rgba(37, 99, 235, 0.15);
-  --wt-text: var(--color-light-text-primary, #0f172a);
-  --wt-text-sub: var(--color-light-text-secondary, #334155);
-  --wt-text-muted: var(--color-light-text-muted, #64748b);
-  --wt-accent: var(--color-light-accent, #2563eb);
-  --wt-accent-hover: var(--color-light-accent-hover, #1d4ed8);
-  --wt-on-accent: var(--color-light-on-accent, #ffffff);
   --wt-btn-bg: var(--color-light-surface, #ffffff);
-  --wt-btn-hover: var(--color-light-surface-subtle, #edf1f7);
   --wt-btn-border: var(--color-light-border, #dce3ee);
-  --wt-switch-off: rgba(148, 163, 184, 0.42);
 }
 .wt-root[data-surface="workspace"][data-theme="light"] {
   --wt-card-bg: var(--color-light-surface, #ffffff);
+  --wt-card-border: var(--color-light-border, #dce3ee);
   --wt-input-bg: var(--color-light-canvas, #f4f6fa);
+  --wt-input-border: var(--color-light-border-strong, #c2cdde);
+  --wt-btn-bg: var(--color-light-surface, #ffffff);
+  --wt-btn-border: var(--color-light-border, #dce3ee);
 }
 
 .wt-card {
@@ -303,14 +314,12 @@ const PLUGIN_CSS = `
 .wt-btn-danger:hover:not(:disabled) {
   background: rgba(248, 113, 113, 0.24);
 }
-.wt-root[data-theme="light"][data-surface="dialog"] .wt-btn-danger,
-.wt-root[data-theme="light"][data-surface="workspace"] .wt-btn-danger {
+.wt-root[data-theme="light"] .wt-btn-danger {
   background: rgba(220, 38, 38, 0.08);
   border-color: rgba(220, 38, 38, 0.24);
   color: var(--color-light-danger, #dc2626);
 }
-.wt-root[data-theme="light"][data-surface="dialog"] .wt-btn-danger:hover:not(:disabled),
-.wt-root[data-theme="light"][data-surface="workspace"] .wt-btn-danger:hover:not(:disabled) {
+.wt-root[data-theme="light"] .wt-btn-danger:hover:not(:disabled) {
   background: rgba(220, 38, 38, 0.14);
 }
 
@@ -341,8 +350,7 @@ const PLUGIN_CSS = `
   opacity: 1;
   box-shadow: 0 0 0 3px rgba(74, 222, 128, 0.18);
 }
-.wt-root[data-theme="light"][data-surface="dialog"] .wt-dot[data-tone="live"],
-.wt-root[data-theme="light"][data-surface="workspace"] .wt-dot[data-tone="live"] {
+.wt-root[data-theme="light"] .wt-dot[data-tone="live"] {
   background: var(--color-light-success, #15803d);
   box-shadow: 0 0 0 3px rgba(21, 128, 61, 0.14);
 }
@@ -415,8 +423,7 @@ const PLUGIN_CSS = `
 .wt-pill-clickable:hover {
   opacity: 0.86;
 }
-.wt-root[data-surface="dialog"][data-theme="light"] .wt-pill,
-.wt-root[data-surface="workspace"][data-theme="light"] .wt-pill {
+.wt-root[data-theme="light"] .wt-pill {
   background: var(--color-light-surface-hover, #e4eaf3);
   color: var(--color-light-text-secondary, #334155);
 }
@@ -424,8 +431,7 @@ const PLUGIN_CSS = `
   background: rgba(74, 222, 128, 0.16);
   color: var(--color-dark-success, #4ade80);
 }
-.wt-root[data-surface="dialog"][data-theme="light"] .wt-pill[data-tone="live"],
-.wt-root[data-surface="workspace"][data-theme="light"] .wt-pill[data-tone="live"] {
+.wt-root[data-theme="light"] .wt-pill[data-tone="live"] {
   background: rgba(21, 128, 61, 0.12);
   color: var(--color-light-success, #15803d);
 }
@@ -433,8 +439,7 @@ const PLUGIN_CSS = `
   background: rgba(138, 180, 248, 0.18);
   color: var(--color-dark-accent, #8ab4f8);
 }
-.wt-root[data-surface="dialog"][data-theme="light"] .wt-pill[data-tone="host"],
-.wt-root[data-surface="workspace"][data-theme="light"] .wt-pill[data-tone="host"] {
+.wt-root[data-theme="light"] .wt-pill[data-tone="host"] {
   background: rgba(37, 99, 235, 0.12);
   color: var(--color-light-accent, #2563eb);
 }
@@ -458,8 +463,7 @@ const PLUGIN_CSS = `
   background: rgba(138, 180, 248, 0.1);
   border: 1px solid rgba(138, 180, 248, 0.24);
 }
-.wt-root[data-surface="dialog"][data-theme="light"] .wt-online-banner,
-.wt-root[data-surface="workspace"][data-theme="light"] .wt-online-banner {
+.wt-root[data-theme="light"] .wt-online-banner {
   background: rgba(37, 99, 235, 0.06);
   border-color: rgba(37, 99, 235, 0.2);
 }
@@ -490,13 +494,16 @@ const PLUGIN_CSS = `
   background: rgba(255, 255, 255, 0.04);
   font-size: 12px;
 }
-.wt-root[data-surface="dialog"][data-theme="light"] .wt-member {
-  background: var(--color-light-surface, #ffffff);
+.wt-root[data-theme="light"] .wt-member {
+  background: rgba(255, 255, 255, 0.88);
   border: 1px solid var(--color-light-border, #dce3ee);
 }
 .wt-crown {
   display: inline-flex;
   color: var(--color-dark-warning, #fbbf24);
+}
+.wt-root[data-theme="light"] .wt-crown {
+  color: var(--color-light-warning, #b45309);
 }
 .wt-url-choice {
   display: flex;
@@ -514,10 +521,10 @@ const PLUGIN_CSS = `
   border-color: var(--wt-accent);
   background: rgba(138, 180, 248, 0.12);
 }
-.wt-root[data-surface="dialog"][data-theme="light"] .wt-url-choice {
-  background: var(--color-light-surface, #ffffff);
+.wt-root[data-theme="light"] .wt-url-choice {
+  background: rgba(255, 255, 255, 0.88);
 }
-.wt-root[data-surface="dialog"][data-theme="light"] .wt-url-choice[data-selected="true"] {
+.wt-root[data-theme="light"] .wt-url-choice[data-selected="true"] {
   background: rgba(37, 99, 235, 0.08);
 }
 .wt-url-text {
@@ -686,7 +693,7 @@ const PLUGIN_CSS = `
 }
 .wt-ws-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(300px, 1fr);
+  grid-template-columns: minmax(0, 1.55fr) minmax(320px, 0.95fr);
   gap: 16px;
   flex: 1;
   min-height: 0;
@@ -1128,7 +1135,7 @@ export function activate(ctx) {
     passcode: "",
     autoLoadStream: true,
     autoShareOnSwitch: true,
-    showRoomDanmaku: true,
+    showRoomDanmaku: false,
     status: "disconnected",
     connId: null,
     clientId: null,
@@ -1422,9 +1429,6 @@ export function activate(ctx) {
         if (typeof saved.autoShareOnSwitch === "boolean") {
           state.autoShareOnSwitch = saved.autoShareOnSwitch;
         }
-        if (typeof saved.showRoomDanmaku === "boolean") {
-          state.showRoomDanmaku = saved.showRoomDanmaku;
-        }
         if (typeof saved.preferredShareHost === "string") {
           state.preferredShareHost = saved.preferredShareHost;
         }
@@ -1444,7 +1448,6 @@ export function activate(ctx) {
         nickname: state.nickname,
         autoLoadStream: state.autoLoadStream,
         autoShareOnSwitch: state.autoShareOnSwitch,
-        showRoomDanmaku: state.showRoomDanmaku,
         preferredShareHost: state.preferredShareHost,
       });
     } catch {
@@ -2066,111 +2069,6 @@ export function activate(ctx) {
     );
   }
 
-  function buildEmojiControls(chatInput) {
-    const reactionBar = el("div", { className: "wt-reactions" });
-    for (const emoji of QUICK_REACTION_EMOJIS) {
-      reactionBar.appendChild(
-        el("button", {
-          type: "button",
-          className: "wt-react-btn",
-          title: emoji,
-          textContent: emoji,
-          onClick: () => {
-            const frame = encodeReaction(emoji);
-            if (frame) void wsSend(frame);
-          },
-        }),
-      );
-    }
-    reactionBar.appendChild(
-      el("button", {
-        type: "button",
-        className: "wt-react-btn",
-        "data-active": state.emojiPickerOpen ? "true" : "false",
-        "aria-label": tr("btn.emojiPicker"),
-        title: tr("btn.emojiPicker"),
-        innerHTML: SMILE_SVG,
-        onClick: () => {
-          state.emojiPickerOpen = !state.emojiPickerOpen;
-          notifyUI();
-        },
-      }),
-    );
-
-    let emojiPanel = null;
-    if (state.emojiPickerOpen) {
-      const modeSeg = el("div", { className: "wt-emoji-seg" }, [
-        el("button", {
-          type: "button",
-          className: "wt-emoji-seg-btn",
-          "data-active": state.emojiMode === "reaction" ? "true" : "false",
-          textContent: tr("emoji.mode.reaction"),
-          onClick: () => {
-            state.emojiMode = "reaction";
-            notifyUI();
-          },
-        }),
-        el("button", {
-          type: "button",
-          className: "wt-emoji-seg-btn",
-          "data-active": state.emojiMode === "chat" ? "true" : "false",
-          textContent: tr("emoji.mode.chat"),
-          onClick: () => {
-            state.emojiMode = "chat";
-            notifyUI();
-          },
-        }),
-      ]);
-
-      const catTabs = el("div", { className: "wt-emoji-cats" });
-      let activeGroup = EMOJI_GROUPS[0];
-      for (const grp of EMOJI_GROUPS) {
-        if (grp.id === state.emojiGroupId) activeGroup = grp;
-        catTabs.appendChild(
-          el("button", {
-            type: "button",
-            className: "wt-emoji-cat-btn",
-            "data-active": grp.id === state.emojiGroupId ? "true" : "false",
-            textContent: tr(grp.labelKey),
-            onClick: () => {
-              state.emojiGroupId = grp.id;
-              notifyUI();
-            },
-          }),
-        );
-      }
-
-      const grid = el("div", { className: "wt-emoji-grid" });
-      for (const emoji of activeGroup.items) {
-        grid.appendChild(
-          el("button", {
-            type: "button",
-            className: "wt-emoji-cell",
-            textContent: emoji,
-            onClick: () => {
-              if (state.emojiMode === "reaction") {
-                const frame = encodeReaction(emoji);
-                if (frame) void wsSend(frame);
-              } else {
-                state.chatDraft = `${chatInput.value}${emoji}`;
-                chatInput.value = state.chatDraft;
-                chatInput.focus();
-              }
-            },
-          }),
-        );
-      }
-
-      emojiPanel = el("div", { className: "wt-emoji-panel" }, [
-        modeSeg,
-        catTabs,
-        grid,
-      ]);
-    }
-
-    return { reactionBar, emojiPanel };
-  }
-
   function renderWorkspace(container, theme = "dark") {
     const savedFocus = captureFocusedInput(container);
     const root = el("div", {
@@ -2537,8 +2435,6 @@ export function activate(ctx) {
       }
     });
 
-    const { reactionBar, emojiPanel } = buildEmojiControls(chatInput);
-
     const sideCol = el("aside", { className: "wt-ws-side" }, [
       el("div", { className: "wt-head" }, [
         el("h3", { className: "wt-title", textContent: tr("room.chatTitle") }),
@@ -2550,22 +2446,6 @@ export function activate(ctx) {
       memberStrip,
       el("div", { className: "wt-divider" }),
       chatFeed,
-      el("div", { className: "wt-head" }, [
-        el("span", { className: "wt-muted", style: "font-size:11.5px;", textContent: tr("field.roomDanmaku") }),
-        el("input", {
-          type: "checkbox",
-          role: "switch",
-          className: "wt-switch",
-          "aria-label": tr("field.roomDanmaku"),
-          checked: state.showRoomDanmaku,
-          onChange: (e) => {
-            state.showRoomDanmaku = Boolean(e.target.checked);
-            void savePrefs();
-          },
-        }),
-      ]),
-      reactionBar,
-      emojiPanel,
       el("div", { className: "wt-row" }, [
         chatInput,
         el("button", {
@@ -3171,127 +3051,10 @@ export function activate(ctx) {
       }
     });
 
-    const reactionBar = el("div", { className: "wt-reactions" });
-    for (const emoji of QUICK_REACTION_EMOJIS) {
-      reactionBar.appendChild(
-        el("button", {
-          type: "button",
-          className: "wt-react-btn",
-          title: emoji,
-          textContent: emoji,
-          onClick: () => {
-            const frame = encodeReaction(emoji);
-            if (frame) void wsSend(frame);
-          },
-        }),
-      );
-    }
-    reactionBar.appendChild(
-      el("button", {
-        type: "button",
-        className: "wt-react-btn",
-        "data-active": state.emojiPickerOpen ? "true" : "false",
-        "aria-label": tr("btn.emojiPicker"),
-        title: tr("btn.emojiPicker"),
-        innerHTML: SMILE_SVG,
-        onClick: () => {
-          state.emojiPickerOpen = !state.emojiPickerOpen;
-          notifyUI();
-        },
-      }),
-    );
-
-    let emojiPanel = null;
-    if (state.emojiPickerOpen) {
-      const modeSeg = el("div", { className: "wt-emoji-seg" }, [
-        el("button", {
-          type: "button",
-          className: "wt-emoji-seg-btn",
-          "data-active": state.emojiMode === "reaction" ? "true" : "false",
-          textContent: tr("emoji.mode.reaction"),
-          onClick: () => {
-            state.emojiMode = "reaction";
-            notifyUI();
-          },
-        }),
-        el("button", {
-          type: "button",
-          className: "wt-emoji-seg-btn",
-          "data-active": state.emojiMode === "chat" ? "true" : "false",
-          textContent: tr("emoji.mode.chat"),
-          onClick: () => {
-            state.emojiMode = "chat";
-            notifyUI();
-          },
-        }),
-      ]);
-
-      const catTabs = el("div", { className: "wt-emoji-cats" });
-      let activeGroup = EMOJI_GROUPS[0];
-      for (const grp of EMOJI_GROUPS) {
-        if (grp.id === state.emojiGroupId) activeGroup = grp;
-        catTabs.appendChild(
-          el("button", {
-            type: "button",
-            className: "wt-emoji-cat-btn",
-            "data-active": grp.id === state.emojiGroupId ? "true" : "false",
-            textContent: tr(grp.labelKey),
-            onClick: () => {
-              state.emojiGroupId = grp.id;
-              notifyUI();
-            },
-          }),
-        );
-      }
-
-      const grid = el("div", { className: "wt-emoji-grid" });
-      for (const emoji of activeGroup.items) {
-        grid.appendChild(
-          el("button", {
-            type: "button",
-            className: "wt-emoji-cell",
-            textContent: emoji,
-            onClick: () => {
-              if (state.emojiMode === "reaction") {
-                const frame = encodeReaction(emoji);
-                if (frame) void wsSend(frame);
-              } else {
-                state.chatDraft = `${chatInput.value}${emoji}`;
-                chatInput.value = state.chatDraft;
-                chatInput.focus();
-              }
-            },
-          }),
-        );
-      }
-
-      emojiPanel = el("div", { className: "wt-emoji-panel" }, [
-        modeSeg,
-        catTabs,
-        grid,
-      ]);
-    }
-
     const chatCard = el("div", { className: "wt-card" }, [
       el("div", { className: "wt-head" }, [
         el("h4", { className: "wt-title", textContent: tr("section.chat") }),
-        el("label", { className: "wt-row", style: "cursor:pointer;font-size:11.5px;color:var(--wt-text-muted);" }, [
-          el("span", { textContent: tr("field.roomDanmaku") }),
-          el("input", {
-            type: "checkbox",
-            role: "switch",
-            className: "wt-switch",
-            "aria-label": tr("field.roomDanmaku"),
-            checked: state.showRoomDanmaku,
-            onChange: (e) => {
-              state.showRoomDanmaku = Boolean(e.target.checked);
-              void savePrefs();
-            },
-          }),
-        ]),
       ]),
-      reactionBar,
-      emojiPanel,
       chatFeed,
       el("div", { className: "wt-row" }, [
         chatInput,

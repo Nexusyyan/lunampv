@@ -7,7 +7,7 @@
   "section.connection": "Room Connection",
   "section.share": "Shared Video",
   "section.members": "Members",
-  "section.chat": "Chat & Reactions",
+  "section.chat": "Room Chat",
   "section.defaults": "Relay Defaults",
   "field.relayUrl": "Relay WebSocket URL",
   "field.serverToken": "Server token (optional)",

@@ -147,14 +147,14 @@ export function PluginWorkspaceView({
       </header>
 
       {/* Full-Window Plugin Screening Room Workspace */}
-      <main className="flex-1 min-h-0 overflow-y-auto luna-scroll px-5 py-5 flex flex-col items-center">
+      <main className="flex-1 min-h-0 overflow-y-auto luna-scroll px-5 py-4 flex flex-col items-center">
         <PluginSlotMount
           slot={slot}
           locale={locale}
           theme={theme}
           surface="workspace"
           onBadgeChange={onSlotBadgeChange}
-          className="w-full max-w-[1040px] flex-1 min-h-0 flex flex-col"
+          className="w-full max-w-[1440px] flex-1 min-h-0 flex flex-col"
         />
       </main>
 

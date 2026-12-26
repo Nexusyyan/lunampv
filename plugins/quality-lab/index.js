@@ -56,8 +56,206 @@ const PLUGIN_CSS = `
 .ql-root[data-surface="settings"] {
   color: var(--color-dark-text-primary, #f1f5f9);
 }
-.ql-root[data-surface="settings"][data-theme="light"] {
+.ql-root[data-theme="light"] {
   color: var(--color-light-text-primary, #0f172a);
+}
+.ql-root[data-theme="light"] .ql-pipeline-card {
+  border-color: rgba(15, 23, 42, 0.11);
+  background: rgba(15, 23, 42, 0.035);
+}
+.ql-root[data-theme="light"] .ql-pipeline-card[data-enhanced="true"] {
+  border-color: rgba(37, 99, 235, 0.32);
+  background: rgba(37, 99, 235, 0.06);
+}
+.ql-root[data-theme="light"] .ql-status-dot[data-active="true"] {
+  background: var(--color-light-success, #15803d);
+  box-shadow: 0 0 0 3px rgba(21, 128, 61, 0.14);
+}
+.ql-root[data-theme="light"] .ql-pipeline-title,
+.ql-root[data-theme="light"] .ql-preset-btn,
+.ql-root[data-theme="light"] .ql-vs-script-name,
+.ql-root[data-theme="light"] .ql-metric-val {
+  color: var(--color-light-text-primary, #0f172a);
+}
+.ql-root[data-theme="light"] .ql-pipeline-label,
+.ql-root[data-theme="light"] .ql-source-count,
+.ql-root[data-theme="light"] .ql-metric-label {
+  color: var(--color-light-text-muted, #475569);
+}
+.ql-root[data-theme="light"] .ql-ab-btn {
+  border-color: rgba(15, 23, 42, 0.14);
+  background: rgba(255, 255, 255, 0.88);
+  color: var(--color-light-text-primary, #0f172a);
+}
+.ql-root[data-theme="light"] .ql-ab-btn:hover:not(:disabled) {
+  background: var(--color-light-surface-subtle, #edf1f7);
+}
+.ql-root[data-theme="light"] .ql-ab-btn[data-active="true"] {
+  background: var(--color-light-accent, #2563eb);
+  border-color: transparent;
+  color: #ffffff;
+}
+.ql-root[data-theme="light"] .ql-ab-btn[data-active="true"]:hover:not(:disabled) {
+  background: var(--color-light-accent-hover, #1d4ed8);
+  color: #ffffff;
+}
+.ql-root[data-theme="light"] .ql-shader-pill {
+  background: rgba(255, 255, 255, 0.86);
+  border-color: rgba(15, 23, 42, 0.1);
+  color: var(--color-light-text-primary, #0f172a);
+}
+.ql-root[data-theme="light"] .ql-pipeline-vf-row {
+  border-top-color: rgba(15, 23, 42, 0.08);
+}
+.ql-root[data-theme="light"] .ql-vf-pill {
+  background: rgba(15, 23, 42, 0.06);
+  color: var(--color-light-text-secondary, #334155);
+}
+.ql-root[data-theme="light"] .ql-vf-pill[data-active="true"] {
+  background: rgba(21, 128, 61, 0.12);
+  color: var(--color-light-success, #15803d);
+}
+.ql-root[data-theme="light"] .ql-source-bar {
+  border-color: rgba(15, 23, 42, 0.11);
+  background: rgba(15, 23, 42, 0.025);
+}
+.ql-root[data-theme="light"] .ql-source-path,
+.ql-root[data-theme="light"] .ql-onboarding-step,
+.ql-root[data-theme="light"] .ql-preset-desc,
+.ql-root[data-theme="light"] .ql-missing-file,
+.ql-root[data-theme="light"] .ql-details-chevron,
+.ql-root[data-theme="light"] .ql-muted {
+  color: var(--color-light-text-secondary, #334155);
+}
+.ql-root[data-theme="light"] .ql-onboarding {
+  border-color: rgba(37, 99, 235, 0.32);
+  background: rgba(37, 99, 235, 0.05);
+}
+.ql-root[data-theme="light"] .ql-onboarding-title {
+  color: var(--color-light-accent, #2563eb);
+}
+.ql-root[data-theme="light"] .ql-section {
+  border-bottom-color: rgba(15, 23, 42, 0.1);
+}
+.ql-root[data-theme="light"] .ql-title {
+  color: var(--color-light-text-secondary, #334155);
+}
+.ql-root[data-theme="light"] .ql-preset-card {
+  border-color: rgba(15, 23, 42, 0.11);
+  background: rgba(255, 255, 255, 0.72);
+}
+.ql-root[data-theme="light"] .ql-preset-card[data-active="true"] {
+  border-color: var(--color-light-accent, #2563eb);
+  background: rgba(37, 99, 235, 0.08);
+}
+.ql-root[data-theme="light"] .ql-preset-card[data-availability="missing"] {
+  background: rgba(15, 23, 42, 0.025);
+}
+.ql-root[data-theme="light"] .ql-preset-card[data-availability="ready"] .ql-preset-btn:hover {
+  background: rgba(15, 23, 42, 0.04);
+}
+.ql-root[data-theme="light"] .ql-status-pill[data-tone="ready"] {
+  background: rgba(21, 128, 61, 0.12);
+  color: var(--color-light-success, #15803d);
+}
+.ql-root[data-theme="light"] .ql-status-pill[data-tone="missing"],
+.ql-root[data-theme="light"] .ql-status-pill[data-tone="neutral"] {
+  background: rgba(15, 23, 42, 0.07);
+  color: var(--color-light-text-secondary, #334155);
+}
+.ql-root[data-theme="light"] .ql-ready-dot {
+  background: var(--color-light-success, #15803d);
+}
+.ql-root[data-theme="light"] .ql-missing-panel {
+  border-top-color: rgba(15, 23, 42, 0.08);
+  background: rgba(15, 23, 42, 0.03);
+}
+.ql-root[data-theme="light"] .ql-missing-caption {
+  color: var(--color-light-warning, #b45309);
+}
+.ql-root[data-theme="light"] .ql-seg {
+  background: rgba(15, 23, 42, 0.06);
+  border-color: rgba(15, 23, 42, 0.1);
+}
+.ql-root[data-theme="light"] .ql-seg-btn {
+  color: var(--color-light-text-secondary, #334155);
+}
+.ql-root[data-theme="light"] .ql-seg-btn[data-active="true"] {
+  background: var(--color-light-accent, #2563eb);
+  color: #ffffff;
+}
+.ql-root[data-theme="light"] .ql-vs-info {
+  background: rgba(21, 128, 61, 0.08);
+  border-color: rgba(21, 128, 61, 0.22);
+}
+.ql-root[data-theme="light"] .ql-origin-tag {
+  background: rgba(15, 23, 42, 0.07);
+  color: var(--color-light-text-secondary, #334155);
+}
+.ql-root[data-theme="light"] .ql-origin-tag[data-origin="user"] {
+  background: rgba(37, 99, 235, 0.12);
+  color: var(--color-light-accent, #2563eb);
+}
+.ql-root[data-theme="light"] .ql-details {
+  border-color: rgba(15, 23, 42, 0.11);
+  background: rgba(255, 255, 255, 0.56);
+}
+.ql-root[data-theme="light"] .ql-details-body {
+  border-top-color: rgba(15, 23, 42, 0.08);
+}
+.ql-root[data-theme="light"] .ql-btn {
+  background: rgba(255, 255, 255, 0.9);
+  border-color: rgba(15, 23, 42, 0.14);
+  color: var(--color-light-text-primary, #0f172a);
+}
+.ql-root[data-theme="light"] .ql-btn:hover:not(:disabled) {
+  background: var(--color-light-surface-subtle, #edf1f7);
+}
+.ql-root[data-theme="light"] .ql-btn-primary {
+  background: var(--color-light-accent, #2563eb);
+  border-color: transparent;
+  color: #ffffff;
+}
+.ql-root[data-theme="light"] .ql-btn-primary:hover:not(:disabled) {
+  background: var(--color-light-accent-hover, #1d4ed8);
+}
+.ql-root[data-theme="light"] .ql-input {
+  background: var(--color-light-surface, #ffffff);
+  border-color: var(--color-light-border-strong, #c2cdde);
+  color: var(--color-light-text-primary, #0f172a);
+}
+.ql-root[data-theme="light"] .ql-metric {
+  background: rgba(255, 255, 255, 0.82);
+  border-color: rgba(15, 23, 42, 0.1);
+}
+.ql-root[data-theme="light"] .ql-metric-val[data-tone="ok"],
+.ql-root[data-theme="light"] .ql-badge[data-state="pass"] {
+  color: var(--color-light-success, #15803d);
+}
+.ql-root[data-theme="light"] .ql-badge[data-state="pass"] {
+  background: rgba(21, 128, 61, 0.12);
+}
+.ql-root[data-theme="light"] .ql-metric-val[data-tone="warn"],
+.ql-root[data-theme="light"] .ql-badge[data-state="warn"] {
+  color: var(--color-light-warning, #b45309);
+}
+.ql-root[data-theme="light"] .ql-badge[data-state="warn"] {
+  background: rgba(180, 83, 9, 0.12);
+}
+.ql-root[data-theme="light"] .ql-list-item {
+  background: rgba(15, 23, 42, 0.04);
+}
+.ql-root[data-theme="light"] .ql-icon-btn {
+  border-color: rgba(15, 23, 42, 0.14);
+  color: var(--color-light-text-primary, #0f172a);
+}
+.ql-root[data-theme="light"] .ql-icon-btn:hover:not(:disabled) {
+  background: rgba(15, 23, 42, 0.07);
+}
+.ql-root[data-theme="light"] .ql-icon-btn[data-active="true"] {
+  border-color: rgba(21, 128, 61, 0.35);
+  background: rgba(21, 128, 61, 0.12);
+  color: var(--color-light-success, #15803d);
 }
 .ql-pipeline-card {
   display: flex;
@@ -1244,8 +1442,12 @@ export function activate(ctx) {
     }
   }
 
-  function renderInspector(container) {
-    const root = el("div", { className: "ql-root", "data-surface": "inspector" });
+  function renderInspector(container, theme = "dark") {
+    const root = el("div", {
+      className: "ql-root",
+      "data-surface": "inspector",
+      "data-theme": theme || "dark",
+    });
     const effectivePresetId = getEffectivePresetId();
     const activeShaders = state.telemetry.glslShaders;
     const vfInfo = getActiveVfInfo();
@@ -2081,7 +2283,9 @@ export function activate(ctx) {
       let updateTelemetryInPlace = null;
       const paint = () => {
         if (!disposed) {
-          updateTelemetryInPlace = renderInspector(container);
+          const theme =
+            api && typeof api.getTheme === "function" ? api.getTheme() : ctx.theme;
+          updateTelemetryInPlace = renderInspector(container, theme);
         }
       };
       const paintTel = () => {

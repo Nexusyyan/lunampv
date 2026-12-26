@@ -124,64 +124,159 @@ html[data-stage="cinema"] #root {
   color: var(--luna-text-primary);
 }
 
-/* Cinema Playback Stage always enforces dark color-scheme per Silver Nocturne */
+/* Cinema Playback Stage adapts cleanly to Dark (Cinema Glass) and Light (Frosted Alabaster) */
 .luna-cinema-context {
-  color-scheme: only dark;
-  color: var(--color-cinema-text-primary);
-  accent-color: var(--color-dark-accent);
+  color-scheme: dark;
+  --cinema-text-primary: var(--color-cinema-text-primary);
+  --cinema-text-secondary: var(--color-cinema-text-secondary);
+  --cinema-text-muted: var(--color-dark-text-muted);
+  --cinema-accent: var(--color-dark-accent);
+  --cinema-on-accent: var(--color-dark-on-accent);
+  --cinema-success: var(--color-dark-success);
+  --cinema-warning: var(--color-dark-warning);
+  --cinema-danger: var(--color-dark-danger);
+  --cinema-hud-bg: var(--color-cinema-hud-bg);
+  --cinema-hud-hover-bg: rgba(10, 14, 22, 0.42);
+  --cinema-hud-border: rgba(255, 255, 255, 0.20);
+  --cinema-hud-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 8px 24px rgba(0, 0, 0, 0.24);
+  --cinema-hud-text-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.92),
+    0 0 8px rgba(0, 0, 0, 0.55);
+  --cinema-hud-svg-shadow: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.78));
+  --cinema-drawer-bg: var(--color-cinema-drawer-bg);
+  --cinema-popover-bg: rgba(15, 20, 31, 0.92);
+  --cinema-opaque-bg: rgba(13, 17, 27, 0.94);
+  --cinema-win-bg: var(--color-cinema-hud-bg-win);
+  --cinema-native-bg: rgba(15, 20, 31, 0.34);
+  --cinema-hairline: var(--color-cinema-hairline);
+  --cinema-hairline-soft: rgba(255, 255, 255, 0.10);
+  --cinema-specular: var(--color-cinema-specular);
+  --cinema-surface-subtle: rgba(255, 255, 255, 0.05);
+  --cinema-surface-item: rgba(255, 255, 255, 0.06);
+  --cinema-surface-hover: rgba(255, 255, 255, 0.12);
+  --cinema-surface-active: rgba(255, 255, 255, 0.18);
+  --cinema-play-bg: rgba(255, 255, 255, 0.12);
+  --cinema-play-hover: rgba(255, 255, 255, 0.20);
+  --cinema-track-bg: var(--color-cinema-track-bg);
+  --cinema-chapter-tick: rgba(255, 255, 255, 0.55);
+  --cinema-thumb-bg: #f8fafc;
+  --cinema-thumb-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  --cinema-vol-fill: #f8fafc;
+  --cinema-input-bg: rgba(255, 255, 255, 0.06);
+  --cinema-input-border: rgba(255, 255, 255, 0.14);
+  --cinema-shadow-elevated: 0 18px 48px rgba(0, 0, 0, 0.48);
+
+  color: var(--cinema-text-primary);
+  accent-color: var(--cinema-accent);
+}
+
+.luna-cinema-context[data-cinema-theme="light"] {
+  color-scheme: light;
+  --cinema-text-primary: var(--color-light-text-primary);
+  --cinema-text-secondary: var(--color-light-text-secondary);
+  --cinema-text-muted: var(--color-light-text-muted);
+  --cinema-accent: var(--color-light-accent);
+  --cinema-on-accent: var(--color-light-on-accent);
+  --cinema-success: var(--color-light-success);
+  --cinema-warning: var(--color-light-warning);
+  --cinema-danger: var(--color-light-danger);
+  --cinema-hud-bg: rgba(248, 250, 253, 0.84);
+  --cinema-hud-hover-bg: rgba(255, 255, 255, 0.93);
+  --cinema-hud-border: rgba(15, 23, 42, 0.12);
+  --cinema-hud-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.90),
+    0 10px 28px rgba(15, 23, 42, 0.20);
+  --cinema-hud-text-shadow: none;
+  --cinema-hud-svg-shadow: none;
+  --cinema-drawer-bg: rgba(248, 250, 253, 0.88);
+  --cinema-popover-bg: rgba(255, 255, 255, 0.96);
+  --cinema-opaque-bg: rgba(248, 250, 253, 0.97);
+  --cinema-win-bg: rgba(248, 250, 253, 0.92);
+  --cinema-native-bg: rgba(248, 250, 253, 0.72);
+  --cinema-hairline: rgba(15, 23, 42, 0.12);
+  --cinema-hairline-soft: rgba(15, 23, 42, 0.08);
+  --cinema-specular: rgba(255, 255, 255, 0.92);
+  --cinema-surface-subtle: rgba(15, 23, 42, 0.035);
+  --cinema-surface-item: rgba(15, 23, 42, 0.045);
+  --cinema-surface-hover: rgba(15, 23, 42, 0.08);
+  --cinema-surface-active: rgba(37, 99, 235, 0.13);
+  --cinema-play-bg: rgba(15, 23, 42, 0.07);
+  --cinema-play-hover: rgba(15, 23, 42, 0.13);
+  --cinema-track-bg: rgba(15, 23, 42, 0.16);
+  --cinema-chapter-tick: rgba(15, 23, 42, 0.35);
+  --cinema-thumb-bg: #ffffff;
+  --cinema-thumb-shadow: 0 1px 4px rgba(15, 23, 42, 0.34), 0 0 0 1px rgba(15, 23, 42, 0.14);
+  --cinema-vol-fill: #0f172a;
+  --cinema-input-bg: rgba(255, 255, 255, 0.92);
+  --cinema-input-border: rgba(15, 23, 42, 0.15);
+  --cinema-shadow-elevated: 0 18px 48px rgba(15, 23, 42, 0.20);
+}
+
+.luna-cinema-topbar {
+  background: linear-gradient(to bottom, rgba(8, 12, 20, 0.72), rgba(8, 12, 20, 0));
+}
+
+.luna-cinema-context[data-cinema-theme="light"] .luna-cinema-topbar {
+  background: rgba(248, 250, 253, 0.84);
+  backdrop-filter: blur(18px) saturate(145%);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  border-bottom: 1px solid rgba(15, 23, 42, 0.08);
 }
 
 .luna-cinema-hud {
-  background-color: var(--color-cinema-hud-bg);
-  border: 1px solid rgba(255, 255, 255, 0.20);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.16),
-    0 8px 24px rgba(0, 0, 0, 0.24);
+  background-color: var(--cinema-hud-bg);
+  border: 1px solid var(--cinema-hud-border);
+  box-shadow: var(--cinema-hud-shadow);
   border-radius: var(--radius-hud);
-  text-shadow:
-    0 1px 3px rgba(0, 0, 0, 0.92),
-    0 0 8px rgba(0, 0, 0, 0.55);
+  text-shadow: var(--cinema-hud-text-shadow);
   transition: background-color 160ms var(--motion-ease), opacity var(--motion-hud-fade) var(--motion-ease), transform var(--motion-hud-fade) var(--motion-ease);
 }
 
 .luna-cinema-hud:hover {
-  background-color: rgba(10, 14, 22, 0.42);
+  background-color: var(--cinema-hud-hover-bg);
 }
 
 .luna-cinema-hud svg {
-  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.78));
+  filter: var(--cinema-hud-svg-shadow);
 }
 
-/* Zero backdrop blur on the bottom HUD pill so subtitles beneath remain 100% sharp and readable */
+/* Dark HUD stays unblurred so subtitles stay crisp; Light HUD frosts softly for guaranteed legibility */
 .luna-cinema-hud-blur {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
 
+.luna-cinema-context[data-cinema-theme="light"] .luna-cinema-hud-blur {
+  backdrop-filter: blur(18px) saturate(145%);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
+}
+
 .luna-cinema-hud-win {
-  background-color: var(--color-cinema-hud-bg-win);
+  background-color: var(--cinema-win-bg);
 }
 
 .luna-cinema-hud-native {
-  background-color: rgba(15, 20, 31, 0.34);
+  background-color: var(--cinema-native-bg);
 }
 
 .luna-cinema-hud-opaque {
-  background-color: rgba(13, 17, 27, 0.94);
+  background-color: var(--cinema-opaque-bg);
 }
 
 .luna-cinema-drawer {
-  background-color: var(--color-cinema-drawer-bg);
-  border: 1px solid var(--color-cinema-hairline);
+  background-color: var(--cinema-drawer-bg);
+  border: 1px solid var(--cinema-hairline);
   box-shadow:
-    inset 0 1px 0 var(--color-cinema-specular),
-    0 18px 48px rgba(0, 0, 0, 0.48);
+    inset 0 1px 0 var(--cinema-specular),
+    var(--cinema-shadow-elevated);
   border-radius: var(--radius-drawer);
 }
 
 .luna-cinema-drawer-blur {
-  backdrop-filter: blur(20px) saturate(130%);
-  -webkit-backdrop-filter: blur(20px) saturate(130%);
+  backdrop-filter: blur(20px) saturate(135%);
+  -webkit-backdrop-filter: blur(20px) saturate(135%);
 }
 
 .luna-hud-frame {
@@ -201,11 +296,11 @@ html[data-stage="cinema"] #root {
 }
 
 .luna-cinema-popover {
-  background-color: rgba(15, 20, 31, 0.92);
-  border: 1px solid var(--color-cinema-hairline);
+  background-color: var(--cinema-popover-bg);
+  border: 1px solid var(--cinema-hairline);
   box-shadow:
-    inset 0 1px 0 var(--color-cinema-specular),
-    0 16px 40px rgba(0, 0, 0, 0.5);
+    inset 0 1px 0 var(--cinema-specular),
+    var(--cinema-shadow-elevated);
   border-radius: var(--radius-lg);
 }
 
@@ -414,7 +509,7 @@ input[type="range"].luna-range {
 }
 
 input[type="range"].luna-range:focus-visible {
-  outline: 2px solid var(--color-dark-accent);
+  outline: 2px solid var(--cinema-accent, var(--color-dark-accent));
   outline-offset: 2px;
   border-radius: 4px;
 }
@@ -432,8 +527,8 @@ input[type="range"].luna-range::-webkit-slider-thumb {
   height: 12px;
   margin-top: -4px;
   border-radius: 999px;
-  background: #f8fafc;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  background: var(--cinema-thumb-bg, #f8fafc);
+  box-shadow: var(--cinema-thumb-shadow, 0 1px 4px rgba(0, 0, 0, 0.45));
 }
 
 input[type="range"].luna-range::-moz-range-track {
@@ -447,8 +542,8 @@ input[type="range"].luna-range::-moz-range-thumb {
   height: 12px;
   border: none;
   border-radius: 999px;
-  background: #f8fafc;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  background: var(--cinema-thumb-bg, #f8fafc);
+  box-shadow: var(--cinema-thumb-shadow, 0 1px 4px rgba(0, 0, 0, 0.45));
 }
 
 /* Legacy scrollbar fallback for older WebKit without scrollbar-color */

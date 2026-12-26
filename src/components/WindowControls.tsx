@@ -34,7 +34,7 @@ export function WindowControls({ os, cinema = false }: WindowControlsProps) {
   const btnClass = cn(
     "inline-flex h-8 w-9 items-center justify-center rounded-[var(--radius-xs)] cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--luna-accent)]",
     cinema
-      ? "text-[var(--color-cinema-text-secondary)] hover:bg-white/12 hover:text-[var(--color-cinema-text-primary)]"
+      ? "text-[var(--cinema-text-secondary,var(--color-cinema-text-secondary))] hover:bg-[var(--cinema-surface-hover,rgba(255,255,255,0.12))] hover:text-[var(--cinema-text-primary,var(--color-cinema-text-primary))]"
       : "text-[var(--luna-text-secondary)] hover:bg-[var(--luna-surface-hover)] hover:text-[var(--luna-text-primary)]"
   );
 
@@ -63,7 +63,7 @@ export function WindowControls({ os, cinema = false }: WindowControlsProps) {
         className={cn(
           "inline-flex h-8 w-9 items-center justify-center rounded-[var(--radius-xs)] cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--luna-accent)]",
           cinema
-            ? "text-[var(--color-cinema-text-secondary)] hover:bg-[#dc2626] hover:text-white"
+            ? "text-[var(--cinema-text-secondary,var(--color-cinema-text-secondary))] hover:bg-[#dc2626] hover:text-white"
             : "text-[var(--luna-text-secondary)] hover:bg-[var(--luna-danger)] hover:text-white"
         )}
       >

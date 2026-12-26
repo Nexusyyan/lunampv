@@ -7,7 +7,7 @@
   "section.connection": "房间连接",
   "section.share": "同步视频源",
   "section.members": "房间成员",
-  "section.chat": "聊天与表情互动",
+  "section.chat": "房间聊天",
   "section.defaults": "中继默认配置",
   "field.relayUrl": "中继 WebSocket 地址",
   "field.serverToken": "服务器令牌（可选）",

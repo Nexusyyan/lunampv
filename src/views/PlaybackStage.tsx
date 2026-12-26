@@ -22,6 +22,7 @@ import {
   ListVideo,
   Maximize2,
   Minimize2,
+  Moon,
   PanelRight,
   Pause,
   Play,
@@ -32,6 +33,7 @@ import {
   SkipBack,
   SkipForward,
   Subtitles,
+  Sun,
   Trash2,
   Volume2,
   VolumeX,
@@ -59,6 +61,7 @@ import {
 import { useI18n } from "../lib/i18n";
 import { ipc, isTauriRuntime } from "../lib/ipc";
 import { getEffectiveShortcutLabel } from "../lib/keymaps";
+import { useTheme } from "../lib/theme";
 import type {
   AppSettings,
   ChapterInfo,
@@ -186,6 +189,7 @@ export function PlaybackStage({
   onRefreshMetadata,
 }: PlaybackStageProps) {
   const { t, locale } = useI18n();
+  const { resolved: theme, toggleTheme } = useTheme();
   const [hudVisible, setHudVisible] = useState(true);
   const [isHoveringHud, setIsHoveringHud] = useState(false);
   const [activePopover, setActivePopover] = useState<ActivePopover>(null);
@@ -691,6 +695,7 @@ export function PlaybackStage({
 
   return (
     <div
+      data-cinema-theme={theme}
       className="luna-cinema-context relative w-screen h-screen overflow-hidden select-none"
       onMouseMove={wakeHud}
       onDragOver={handleDragOver}
@@ -830,25 +835,22 @@ export function PlaybackStage({
           data-testid="stage-drag-overlay"
           className="fixed inset-0 z-40 pointer-events-none flex items-center justify-center bg-black/45"
         >
-          <div className="luna-cinema-popover px-5 py-3 text-[13.5px] font-medium text-[#f8fafc]">
+          <div className="luna-cinema-popover px-5 py-3 text-[13.5px] font-medium text-[var(--cinema-text-primary)]">
             {t("stage.dropSubtitleHint")}
           </div>
         </div>
       )}
 
-      {/* Auto-hiding 44px Top Translucent Scrim */}
+      {/* Auto-hiding 44px Top Translucent Bar */}
       <header
         data-tauri-drag-region
         onMouseEnter={() => setIsHoveringHud(true)}
         onMouseLeave={() => setIsHoveringHud(false)}
         className={cn(
-          "luna-hud-transition fixed top-0 inset-x-0 h-[44px] z-30 flex items-center justify-between pr-3",
+          "luna-cinema-topbar luna-hud-transition fixed top-0 inset-x-0 h-[44px] z-30 flex items-center justify-between pr-3",
           platform.os === "macos" && !fullscreen ? "pl-[92px]" : "pl-3",
           hudVisible ? "opacity-100 translate-y-0" : "opacity-0 -translate-y-2 pointer-events-none"
         )}
-        style={{
-          background: "linear-gradient(to bottom, rgba(8, 12, 20, 0.72), rgba(8, 12, 20, 0))",
-        }}
       >
         <div className="flex items-center gap-2 min-w-0" data-tauri-drag-region="false">
           <Button
@@ -862,13 +864,26 @@ export function PlaybackStage({
           </Button>
           <span
             data-tauri-drag-region
-            className="text-[13.5px] font-medium text-[#f8fafc] truncate max-w-[52vw]"
+            className="text-[13.5px] font-medium text-[var(--cinema-text-primary)] truncate max-w-[52vw]"
           >
             {mediaTitle}
           </span>
         </div>
 
         <div className="flex items-center gap-1 shrink-0" data-tauri-drag-region="false">
+          <Button
+            variant="cinema"
+            size="icon"
+            onClick={toggleTheme}
+            aria-label={theme === "dark" ? t("titlebar.themeLight") : t("titlebar.themeDark")}
+            title={theme === "dark" ? t("titlebar.themeLight") : t("titlebar.themeDark")}
+          >
+            {theme === "dark" ? (
+              <Sun size={15} strokeWidth={1.75} />
+            ) : (
+              <Moon size={15} strokeWidth={1.75} />
+            )}
+          </Button>
           <Button
             variant="cinema"
             size="icon"
@@ -906,7 +921,7 @@ export function PlaybackStage({
         >
           {/* Row 1: Interactive Seekbar + 160x90 Hover Thumbnail Preview + Tabular Timecodes */}
           <div className="flex items-center gap-3 min-w-0">
-            <span className="luna-telemetry text-[#f8fafc] min-w-[44px] text-left shrink-0">
+            <span className="luna-telemetry text-[var(--cinema-text-primary)] min-w-[44px] text-left shrink-0">
               {formatTimecode(telemetry.time_pos)}
             </span>
 
@@ -923,7 +938,7 @@ export function PlaybackStage({
               onMouseLeave={() => setHoverSeek(null)}
               onClick={handleSeekBarClick}
               onKeyDown={handleSeekBarKeyDown}
-              className="relative flex-1 min-w-0 h-5 flex items-center cursor-pointer group focus-visible:outline-2 focus-visible:outline-[var(--color-dark-accent)] rounded"
+              className="relative flex-1 min-w-0 h-5 flex items-center cursor-pointer group focus-visible:outline-2 focus-visible:outline-[var(--cinema-accent)] rounded"
             >
               {/* 160x90 Hover Thumbnail Preview Card */}
               {hoverSeek && (
@@ -965,9 +980,9 @@ export function PlaybackStage({
               )}
 
               {/* Seek Track */}
-              <div className="relative w-full h-1.5 rounded-full bg-[var(--color-cinema-track-bg)] overflow-hidden">
+              <div className="relative w-full h-1.5 rounded-full bg-[var(--cinema-track-bg)] overflow-hidden">
                 <div
-                  className="h-full bg-[var(--color-dark-accent)] rounded-full"
+                  className="h-full bg-[var(--cinema-accent)] rounded-full"
                   style={{ width: `${progressPct}%` }}
                 />
                 {telemetry.duration > 0 &&
@@ -978,7 +993,7 @@ export function PlaybackStage({
                       <span
                         key={ch.index}
                         aria-hidden="true"
-                        className="absolute top-0 bottom-0 w-[2px] bg-white/55"
+                        className="absolute top-0 bottom-0 w-[2px] bg-[var(--cinema-chapter-tick)]"
                         style={{ left: `${left}%` }}
                       />
                     );
@@ -988,12 +1003,12 @@ export function PlaybackStage({
               {/* Scrubber Handle */}
               <span
                 aria-hidden="true"
-                className="luna-fast-transition absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3 h-3 rounded-full bg-[#f8fafc] shadow-[0_1px_5px_rgba(0,0,0,0.55)] opacity-0 group-hover:opacity-100"
+                className="luna-fast-transition absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3 h-3 rounded-full bg-[var(--cinema-thumb-bg)] shadow-[var(--cinema-thumb-shadow)] opacity-0 group-hover:opacity-100"
                 style={{ left: `${progressPct}%` }}
               />
             </div>
 
-            <span className="luna-telemetry text-[#cbd5e1] min-w-[44px] text-right shrink-0">
+            <span className="luna-telemetry text-[var(--cinema-text-secondary)] min-w-[44px] text-right shrink-0">
               {formatTimecode(telemetry.duration)}
             </span>
           </div>
@@ -1025,7 +1040,7 @@ export function PlaybackStage({
                 onClick={onTogglePlay}
                 aria-label={telemetry.pause ? t("stage.play") : t("stage.pause")}
                 title={telemetry.pause ? t("stage.play") : t("stage.pause")}
-                className="w-9 h-8 bg-white/12 hover:bg-white/20"
+                className="w-9 h-8 bg-[var(--cinema-play-bg)] hover:bg-[var(--cinema-play-hover)]"
               >
                 {telemetry.pause ? (
                   <Play size={16} strokeWidth={2} className="translate-x-[1px]" />
@@ -1067,11 +1082,11 @@ export function PlaybackStage({
 
               <div className="flex items-center gap-2">
                 <div className="relative w-[76px] h-4 flex items-center">
-                  <div className="w-full h-1 rounded-full bg-[var(--color-cinema-track-bg)] overflow-hidden">
+                  <div className="w-full h-1 rounded-full bg-[var(--cinema-track-bg)] overflow-hidden">
                     <div
                       className={cn(
                         "h-full rounded-full",
-                        isVolumeBoosted ? "bg-[var(--color-dark-warning)]" : "bg-[#f8fafc]"
+                        isVolumeBoosted ? "bg-[var(--cinema-warning)]" : "bg-[var(--cinema-vol-fill)]"
                       )}
                       style={{ width: `${volumeSliderFillPct}%` }}
                     />
@@ -1100,8 +1115,8 @@ export function PlaybackStage({
                     className={cn(
                       "luna-telemetry text-[11px] tabular-nums",
                       isVolumeBoosted
-                        ? "px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-[var(--color-dark-warning)]/18 text-[var(--color-dark-warning)] font-semibold"
-                        : "text-[#cbd5e1] w-8 text-right"
+                        ? "px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-[var(--cinema-warning)]/18 text-[var(--cinema-warning)] font-semibold"
+                        : "text-[var(--cinema-text-secondary)] w-8 text-right"
                     )}
                   >
                     {telemetry.mute ? "0%" : `${Math.round(telemetry.volume)}%`}
@@ -1141,8 +1156,8 @@ export function PlaybackStage({
                           className={cn(
                             "w-full flex items-center justify-between px-2.5 py-1.5 rounded-[var(--radius-sm)] text-[12.5px] luna-telemetry cursor-pointer border-0",
                             selected
-                              ? "bg-white/16 text-[var(--color-dark-accent)]"
-                              : "bg-transparent text-[#f8fafc] hover:bg-white/10"
+                              ? "bg-[var(--cinema-surface-active)] text-[var(--cinema-accent)]"
+                              : "bg-transparent text-[var(--cinema-text-primary)] hover:bg-[var(--cinema-surface-hover)]"
                           )}
                         >
                           <span>{formatSpeed(spd)}</span>
@@ -1170,11 +1185,11 @@ export function PlaybackStage({
                   <div className="luna-cinema-popover absolute bottom-11 right-0 w-[290px] max-h-[380px] overflow-y-auto luna-scroll p-3 flex flex-col gap-3 z-50">
                     {/* Audio section */}
                     <div className="flex flex-col gap-1">
-                      <div className="text-[11.5px] font-medium text-[#94a3b8] px-1">
+                      <div className="text-[11.5px] font-medium text-[var(--cinema-text-muted)] px-1">
                         {t("stage.audioTracks")}
                       </div>
                       {audioTracks.length === 0 ? (
-                        <div className="text-[12px] text-[#94a3b8] px-1.5 py-1">
+                        <div className="text-[12px] text-[var(--cinema-text-muted)] px-1.5 py-1">
                           {t("stage.noAudioTracks")}
                         </div>
                       ) : (
@@ -1186,8 +1201,8 @@ export function PlaybackStage({
                             className={cn(
                               "w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-[var(--radius-sm)] text-left text-[12.5px] cursor-pointer border-0",
                               tr.selected
-                                ? "bg-white/16 text-[var(--color-dark-accent)]"
-                                : "bg-transparent text-[#f8fafc] hover:bg-white/10"
+                                ? "bg-[var(--cinema-surface-active)] text-[var(--cinema-accent)]"
+                                : "bg-transparent text-[var(--cinema-text-primary)] hover:bg-[var(--cinema-surface-hover)]"
                             )}
                           >
                             <span className="truncate">
@@ -1201,8 +1216,8 @@ export function PlaybackStage({
                     </div>
 
                     {/* Subtitles section */}
-                    <div className="flex flex-col gap-1 pt-2 border-t border-white/12">
-                      <div className="text-[11.5px] font-medium text-[#94a3b8] px-1">
+                    <div className="flex flex-col gap-1 pt-2 border-t border-[var(--cinema-hairline-soft)]">
+                      <div className="text-[11.5px] font-medium text-[var(--cinema-text-muted)] px-1">
                         {t("stage.subtitleTracks")}
                       </div>
                       <button
@@ -1211,8 +1226,8 @@ export function PlaybackStage({
                         className={cn(
                           "w-full flex items-center justify-between px-2 py-1.5 rounded-[var(--radius-sm)] text-left text-[12.5px] cursor-pointer border-0",
                           subTracks.every((tr) => !tr.selected)
-                            ? "bg-white/16 text-[var(--color-dark-accent)]"
-                            : "bg-transparent text-[#f8fafc] hover:bg-white/10"
+                            ? "bg-[var(--cinema-surface-active)] text-[var(--cinema-accent)]"
+                            : "bg-transparent text-[var(--cinema-text-primary)] hover:bg-[var(--cinema-surface-hover)]"
                         )}
                       >
                         <span>{t("common.off")}</span>
@@ -1226,8 +1241,8 @@ export function PlaybackStage({
                           className={cn(
                             "w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-[var(--radius-sm)] text-left text-[12.5px] cursor-pointer border-0",
                             tr.selected
-                              ? "bg-white/16 text-[var(--color-dark-accent)]"
-                              : "bg-transparent text-[#f8fafc] hover:bg-white/10"
+                              ? "bg-[var(--cinema-surface-active)] text-[var(--cinema-accent)]"
+                              : "bg-transparent text-[var(--cinema-text-primary)] hover:bg-[var(--cinema-surface-hover)]"
                           )}
                         >
                           <span className="truncate">
@@ -1243,7 +1258,7 @@ export function PlaybackStage({
                           setActivePopover(null);
                           onPickSubtitle();
                         }}
-                        className="mt-1 w-full flex items-center gap-1.5 px-2 py-1.5 rounded-[var(--radius-sm)] text-[12px] text-[var(--color-dark-accent)] hover:bg-white/10 cursor-pointer bg-transparent border-0"
+                        className="mt-1 w-full flex items-center gap-1.5 px-2 py-1.5 rounded-[var(--radius-sm)] text-[12px] text-[var(--cinema-accent)] hover:bg-[var(--cinema-surface-hover)] cursor-pointer bg-transparent border-0"
                       >
                         <Plus size={13} />
                         <span>{t("stage.loadSubtitle")}</span>
@@ -1251,9 +1266,9 @@ export function PlaybackStage({
                     </div>
 
                     {/* Delay & Scale quick adjustments */}
-                    <div className="flex flex-col gap-2 pt-2 border-t border-white/12">
+                    <div className="flex flex-col gap-2 pt-2 border-t border-[var(--cinema-hairline-soft)]">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[12px] text-[#cbd5e1]">{t("stage.subDelay")}</span>
+                        <span className="text-[12px] text-[var(--cinema-text-secondary)]">{t("stage.subDelay")}</span>
                         <div className="flex items-center gap-1">
                           <Button variant="cinema" size="sm" onClick={() => onAdjustSubDelay(-0.1)}>
                             -0.1s
@@ -1261,7 +1276,7 @@ export function PlaybackStage({
                           <button
                             type="button"
                             onClick={onResetSubDelay}
-                            className="luna-telemetry px-1.5 py-0.5 text-[#f8fafc] bg-white/8 rounded-[var(--radius-xs)] cursor-pointer border-0 min-w-[54px] text-center"
+                            className="luna-telemetry px-1.5 py-0.5 text-[var(--cinema-text-primary)] bg-[var(--cinema-surface-item)] rounded-[var(--radius-xs)] cursor-pointer border-0 min-w-[54px] text-center"
                           >
                             {formatOffsetSeconds(telemetry.sub_delay)}
                           </button>
@@ -1272,7 +1287,7 @@ export function PlaybackStage({
                       </div>
 
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[12px] text-[#cbd5e1]">{t("stage.subScale")}</span>
+                        <span className="text-[12px] text-[var(--cinema-text-secondary)]">{t("stage.subScale")}</span>
                         <div className="flex items-center gap-1">
                           <Button variant="cinema" size="sm" onClick={() => onAdjustSubScale(-0.1)}>
                             -
@@ -1280,7 +1295,7 @@ export function PlaybackStage({
                           <button
                             type="button"
                             onClick={onResetSubScale}
-                            className="luna-telemetry px-1.5 py-0.5 text-[#f8fafc] bg-white/8 rounded-[var(--radius-xs)] cursor-pointer border-0 min-w-[54px] text-center"
+                            className="luna-telemetry px-1.5 py-0.5 text-[var(--cinema-text-primary)] bg-[var(--cinema-surface-item)] rounded-[var(--radius-xs)] cursor-pointer border-0 min-w-[54px] text-center"
                           >
                             {telemetry.sub_scale.toFixed(2)}x
                           </button>
@@ -1297,7 +1312,7 @@ export function PlaybackStage({
               {/* Group 2: Plugin toolbar-action slots */}
               {toolbarSlots.length > 0 && (
                 <>
-                  <span aria-hidden="true" className="w-[1px] h-4 bg-white/14 mx-0.5 shrink-0" />
+                  <span aria-hidden="true" className="w-[1px] h-4 bg-[var(--cinema-hairline)] mx-0.5 shrink-0" />
                   {toolbarSlots.map((slot) => {
                     const label = resolveSlotLabel(slot);
                     const isDrawerSelected =
@@ -1336,7 +1351,7 @@ export function PlaybackStage({
                         {(slot.badge || slot.active) && (
                           <span
                             aria-hidden="true"
-                            className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[var(--color-dark-accent)]"
+                            className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[var(--cinema-accent)]"
                           />
                         )}
                       </Button>
@@ -1346,7 +1361,7 @@ export function PlaybackStage({
               )}
 
               {/* Group 3: Screenshot | Drawer | Fullscreen */}
-              <span aria-hidden="true" className="w-[1px] h-4 bg-white/14 mx-0.5 shrink-0" />
+              <span aria-hidden="true" className="w-[1px] h-4 bg-[var(--cinema-hairline)] mx-0.5 shrink-0" />
 
               <Button
                 variant="cinema"
@@ -1404,7 +1419,7 @@ export function PlaybackStage({
           )}
         >
           {/* Single-Row Compact Tab Strip: Core text tabs + Plugin icon buttons with tooltips */}
-          <div className="flex items-center justify-between gap-1.5 px-2.5 py-2 border-b border-white/12">
+          <div className="flex items-center justify-between gap-1.5 px-2.5 py-2 border-b border-[var(--cinema-hairline-soft)]">
             <div
               role="tablist"
               aria-label={t("stage.drawer")}
@@ -1423,10 +1438,10 @@ export function PlaybackStage({
                 aria-controls="drawer-panel-tracks"
                 onClick={() => onSetDrawerTab("tracks")}
                 className={cn(
-                  "px-2.5 py-1 rounded-[var(--radius-sm)] text-[12px] font-medium leading-[1.25] whitespace-nowrap cursor-pointer border-0 shrink-0 focus-visible:outline-2 focus-visible:outline-[var(--color-dark-accent)]",
+                  "px-2.5 py-1 rounded-[var(--radius-sm)] text-[12px] font-medium leading-[1.25] whitespace-nowrap cursor-pointer border-0 shrink-0 focus-visible:outline-2 focus-visible:outline-[var(--cinema-accent)]",
                   resolvedDrawerTabId === "tracks"
-                    ? "bg-white/18 text-[#f8fafc]"
-                    : "bg-transparent text-[#cbd5e1] hover:bg-white/8"
+                    ? "bg-[var(--cinema-surface-active)] text-[var(--cinema-text-primary)]"
+                    : "bg-transparent text-[var(--cinema-text-secondary)] hover:bg-[var(--cinema-surface-hover)]"
                 )}
               >
                 {t("drawer.tracks")}
@@ -1443,17 +1458,17 @@ export function PlaybackStage({
                 aria-controls="drawer-panel-playlist"
                 onClick={() => onSetDrawerTab("playlist")}
                 className={cn(
-                  "px-2.5 py-1 rounded-[var(--radius-sm)] text-[12px] font-medium leading-[1.25] whitespace-nowrap cursor-pointer border-0 shrink-0 focus-visible:outline-2 focus-visible:outline-[var(--color-dark-accent)]",
+                  "px-2.5 py-1 rounded-[var(--radius-sm)] text-[12px] font-medium leading-[1.25] whitespace-nowrap cursor-pointer border-0 shrink-0 focus-visible:outline-2 focus-visible:outline-[var(--cinema-accent)]",
                   resolvedDrawerTabId === "playlist"
-                    ? "bg-white/18 text-[#f8fafc]"
-                    : "bg-transparent text-[#cbd5e1] hover:bg-white/8"
+                    ? "bg-[var(--cinema-surface-active)] text-[var(--cinema-text-primary)]"
+                    : "bg-transparent text-[var(--cinema-text-secondary)] hover:bg-[var(--cinema-surface-hover)]"
                 )}
               >
                 {t("drawer.playlist")}
               </button>
 
               {inspectorSlots.length > 0 && (
-                <span aria-hidden="true" className="w-[1px] h-4 bg-white/14 mx-0.5 shrink-0" />
+                <span aria-hidden="true" className="w-[1px] h-4 bg-[var(--cinema-hairline)] mx-0.5 shrink-0" />
               )}
 
               {inspectorSlots.map((slot) => {
@@ -1475,17 +1490,17 @@ export function PlaybackStage({
                     title={label}
                     onClick={() => onSetDrawerTab(slot.id)}
                     className={cn(
-                      "relative h-7 w-7 rounded-[var(--radius-sm)] flex items-center justify-center cursor-pointer border-0 shrink-0 focus-visible:outline-2 focus-visible:outline-[var(--color-dark-accent)]",
+                      "relative h-7 w-7 rounded-[var(--radius-sm)] flex items-center justify-center cursor-pointer border-0 shrink-0 focus-visible:outline-2 focus-visible:outline-[var(--cinema-accent)]",
                       isSelected
-                        ? "bg-white/18 text-[var(--color-dark-accent)]"
-                        : "bg-transparent text-[#cbd5e1] hover:bg-white/10 hover:text-[#f8fafc]"
+                        ? "bg-[var(--cinema-surface-active)] text-[var(--cinema-accent)]"
+                        : "bg-transparent text-[var(--cinema-text-secondary)] hover:bg-[var(--cinema-surface-hover)] hover:text-[var(--cinema-text-primary)]"
                     )}
                   >
                     <PluginSlotIcon name={slot.icon} size={15} />
                     {slot.badge && (
                       <span
                         aria-hidden="true"
-                        className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[var(--color-dark-accent)]"
+                        className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[var(--cinema-accent)]"
                       />
                     )}
                   </button>
@@ -1514,39 +1529,39 @@ export function PlaybackStage({
               <div className="flex flex-col gap-4">
                 {/* Video Track Summary: clean 2-row key-value metadata */}
                 <div className="flex flex-col gap-1.5">
-                  <h3 className="m-0 text-[12px] font-medium text-[#94a3b8]">
+                  <h3 className="m-0 text-[12px] font-medium text-[var(--cinema-text-muted)]">
                     {t("drawer.videoTrack")}
                   </h3>
                   {videoTracks.map((tr) => (
                     <div
                       key={`v-${tr.id}`}
-                      className="px-3 py-2.5 rounded-[var(--radius-sm)] bg-white/6 text-[12.5px] text-[#f8fafc] flex flex-col gap-2"
+                      className="px-3 py-2.5 rounded-[var(--radius-sm)] bg-[var(--cinema-surface-item)] border border-[var(--cinema-hairline-soft)] text-[12.5px] text-[var(--cinema-text-primary)] flex flex-col gap-2"
                     >
                       <span className="font-medium truncate">
                         {tr.title || t("stage.videoTrackFallback", { id: tr.id })}
                       </span>
                       <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11.5px]">
                         <div className="flex flex-col gap-0.5 min-w-0">
-                          <span className="text-[10.5px] text-[#94a3b8]">
+                          <span className="text-[10.5px] text-[var(--cinema-text-muted)]">
                             {t("drawer.metaResolution")}
                           </span>
-                          <span className="luna-telemetry text-[#f8fafc] truncate">
+                          <span className="luna-telemetry text-[var(--cinema-text-primary)] truncate">
                             {telemetry.video_width}x{telemetry.video_height}
                           </span>
                         </div>
                         <div className="flex flex-col gap-0.5 min-w-0">
-                          <span className="text-[10.5px] text-[#94a3b8]">
+                          <span className="text-[10.5px] text-[var(--cinema-text-muted)]">
                             {t("drawer.metaRenderer")}
                           </span>
-                          <span className="luna-telemetry text-[#f8fafc] truncate">
+                          <span className="luna-telemetry text-[var(--cinema-text-primary)] truncate">
                             {telemetry.current_vo || "-"}
                           </span>
                         </div>
-                        <div className="col-span-2 flex items-center justify-between gap-2 pt-1.5 border-t border-white/8">
-                          <span className="text-[10.5px] text-[#94a3b8]">
+                        <div className="col-span-2 flex items-center justify-between gap-2 pt-1.5 border-t border-[var(--cinema-hairline-soft)]">
+                          <span className="text-[10.5px] text-[var(--cinema-text-muted)]">
                             {t("drawer.metaHwdec")}
                           </span>
-                          <span className="luna-telemetry text-[#cbd5e1] truncate">
+                          <span className="luna-telemetry text-[var(--cinema-text-secondary)] truncate">
                             {telemetry.hwdec_current || t("drawer.hwdecSoftware")}
                           </span>
                         </div>
@@ -1557,11 +1572,11 @@ export function PlaybackStage({
 
                 {/* Audio Tracks */}
                 <div className="flex flex-col gap-1">
-                  <h3 className="m-0 text-[12px] font-medium text-[#94a3b8]">
+                  <h3 className="m-0 text-[12px] font-medium text-[var(--cinema-text-muted)]">
                     {t("drawer.audioTrack")}
                   </h3>
                   {audioTracks.length === 0 ? (
-                    <div className="text-[12px] text-[#94a3b8]">{t("stage.noAudioTracks")}</div>
+                    <div className="text-[12px] text-[var(--cinema-text-muted)]">{t("stage.noAudioTracks")}</div>
                   ) : (
                     audioTracks.map((tr) => (
                       <button
@@ -1571,8 +1586,8 @@ export function PlaybackStage({
                         className={cn(
                           "w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-sm)] text-left text-[12.5px] cursor-pointer border-0",
                           tr.selected
-                            ? "bg-white/16 text-[var(--color-dark-accent)]"
-                            : "bg-white/4 text-[#f8fafc] hover:bg-white/10"
+                            ? "bg-[var(--cinema-surface-active)] text-[var(--cinema-accent)]"
+                            : "bg-[var(--cinema-surface-subtle)] text-[var(--cinema-text-primary)] hover:bg-[var(--cinema-surface-hover)]"
                         )}
                       >
                         <span className="truncate">
@@ -1588,13 +1603,13 @@ export function PlaybackStage({
                 {/* Subtitle Tracks */}
                 <div className="flex flex-col gap-1">
                   <div className="flex items-center justify-between">
-                    <h3 className="m-0 text-[12px] font-medium text-[#94a3b8]">
+                    <h3 className="m-0 text-[12px] font-medium text-[var(--cinema-text-muted)]">
                       {t("drawer.subtitleTrack")}
                     </h3>
                     <button
                       type="button"
                       onClick={onPickSubtitle}
-                      className="text-[11.5px] text-[var(--color-dark-accent)] hover:underline cursor-pointer bg-transparent border-0 p-0"
+                      className="text-[11.5px] text-[var(--cinema-accent)] hover:underline cursor-pointer bg-transparent border-0 p-0"
                     >
                       + {t("common.external")}
                     </button>
@@ -1605,8 +1620,8 @@ export function PlaybackStage({
                     className={cn(
                       "w-full flex items-center justify-between px-2.5 py-2 rounded-[var(--radius-sm)] text-left text-[12.5px] cursor-pointer border-0",
                       subTracks.every((tr) => !tr.selected)
-                        ? "bg-white/16 text-[var(--color-dark-accent)]"
-                        : "bg-white/4 text-[#f8fafc] hover:bg-white/10"
+                        ? "bg-[var(--cinema-surface-active)] text-[var(--cinema-accent)]"
+                        : "bg-[var(--cinema-surface-subtle)] text-[var(--cinema-text-primary)] hover:bg-[var(--cinema-surface-hover)]"
                     )}
                   >
                     <span>{t("common.off")}</span>
@@ -1620,8 +1635,8 @@ export function PlaybackStage({
                       className={cn(
                         "w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-sm)] text-left text-[12.5px] cursor-pointer border-0",
                         tr.selected
-                          ? "bg-white/16 text-[var(--color-dark-accent)]"
-                          : "bg-white/4 text-[#f8fafc] hover:bg-white/10"
+                          ? "bg-[var(--cinema-surface-active)] text-[var(--cinema-accent)]"
+                          : "bg-[var(--cinema-surface-subtle)] text-[var(--cinema-text-primary)] hover:bg-[var(--cinema-surface-hover)]"
                       )}
                     >
                       <span className="truncate">
@@ -1636,7 +1651,7 @@ export function PlaybackStage({
                 {/* Chapters */}
                 {chapters.length > 0 && (
                   <div className="flex flex-col gap-1">
-                    <h3 className="m-0 text-[12px] font-medium text-[#94a3b8]">
+                    <h3 className="m-0 text-[12px] font-medium text-[var(--cinema-text-muted)]">
                       {t("drawer.chapters")}
                     </h3>
                     {chapters.map((ch) => (
@@ -1644,10 +1659,10 @@ export function PlaybackStage({
                         key={`ch-${ch.index}`}
                         type="button"
                         onClick={() => onSeekTo(ch.time)}
-                        className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[var(--radius-sm)] text-left text-[12.5px] bg-white/4 text-[#f8fafc] hover:bg-white/10 cursor-pointer border-0"
+                        className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[var(--radius-sm)] text-left text-[12.5px] bg-[var(--cinema-surface-subtle)] text-[var(--cinema-text-primary)] hover:bg-[var(--cinema-surface-hover)] cursor-pointer border-0"
                       >
                         <span className="truncate">{ch.title}</span>
-                        <span className="luna-telemetry text-[11.5px] text-[#94a3b8] shrink-0">
+                        <span className="luna-telemetry text-[11.5px] text-[var(--cinema-text-muted)] shrink-0">
                           {formatTimecode(ch.time)}
                         </span>
                       </button>
@@ -1666,7 +1681,7 @@ export function PlaybackStage({
                       variant="cinema"
                       size="sm"
                       onClick={onAddPlaylistFile}
-                      className="bg-white/10"
+                      className="bg-[var(--cinema-surface-item)]"
                     >
                       <FolderPlus size={13} />
                       <span>{t("drawer.playlistAdd")}</span>
@@ -1676,7 +1691,7 @@ export function PlaybackStage({
                         variant="cinema"
                         size="sm"
                         onClick={onAddPlaylistFolder}
-                        className="bg-white/8"
+                        className="bg-[var(--cinema-surface-subtle)]"
                       >
                         <FolderOpen size={13} />
                         <span>{t("drawer.playlistAddFolder")}</span>
@@ -1708,14 +1723,14 @@ export function PlaybackStage({
                       value={playlistUrlDraft}
                       onChange={(e) => setPlaylistUrlDraft(e.target.value)}
                       placeholder={t("drawer.playlistAddUrlPlaceholder")}
-                      className="flex-1 min-w-0 h-8 px-2.5 rounded-[var(--radius-sm)] bg-white/6 border border-white/14 text-[12px] text-[#f8fafc] placeholder:text-[#94a3b8] focus:outline-none focus:border-[var(--color-dark-accent)]"
+                      className="flex-1 min-w-0 h-8 px-2.5 rounded-[var(--radius-sm)] bg-[var(--cinema-input-bg)] border border-[var(--cinema-input-border)] text-[12px] text-[var(--cinema-text-primary)] placeholder:text-[var(--cinema-text-muted)] focus:outline-none focus:border-[var(--cinema-accent)]"
                     />
                     <Button
                       variant="cinema"
                       size="sm"
                       type="submit"
                       disabled={!playlistUrlDraft.trim()}
-                      className="h-8 px-2.5 bg-white/10 shrink-0"
+                      className="h-8 px-2.5 bg-[var(--cinema-surface-item)] shrink-0"
                     >
                       <Link2 size={12} />
                       <span>{t("drawer.playlistAddUrlBtn")}</span>
@@ -1724,9 +1739,9 @@ export function PlaybackStage({
                 )}
 
                 {/* Auto-Play Next & Repeat Mode Strip */}
-                <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-sm)] bg-white/5 border border-white/10">
+                <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-sm)] bg-[var(--cinema-surface-subtle)] border border-[var(--cinema-hairline-soft)]">
                   <div className="flex items-center gap-2 min-w-0">
-                    <span className="text-[12px] text-[#e2e8f0] truncate">
+                    <span className="text-[12px] text-[var(--cinema-text-secondary)] truncate">
                       {t("drawer.playlistAutoNext")}
                     </span>
                     {onToggleAutoPlayNext && (
@@ -1747,8 +1762,8 @@ export function PlaybackStage({
                         className={cn(
                           "h-6 px-2 text-[11px]",
                           playlist.repeat_mode && playlist.repeat_mode !== "off"
-                            ? "bg-[var(--color-dark-accent)]/20 text-[var(--color-dark-accent)]"
-                            : "bg-white/6 text-[#cbd5e1]"
+                            ? "bg-[var(--cinema-surface-active)] text-[var(--cinema-accent)]"
+                            : "bg-[var(--cinema-surface-item)] text-[var(--cinema-text-secondary)]"
                         )}
                       >
                         {playlist.repeat_mode === "one" ? (
@@ -1766,7 +1781,7 @@ export function PlaybackStage({
                       </Button>
                     )}
                     {playlist.items.length > 0 && (
-                      <span className="luna-telemetry text-[11px] text-[#94a3b8]">
+                      <span className="luna-telemetry text-[11px] text-[var(--cinema-text-muted)]">
                         {(playlist.current_index ?? 0) + 1}/{playlist.items.length}
                       </span>
                     )}
@@ -1774,7 +1789,7 @@ export function PlaybackStage({
                 </div>
 
                 {playlist.items.length === 0 ? (
-                  <div className="py-8 text-center text-[12.5px] text-[#94a3b8] flex flex-col items-center gap-2">
+                  <div className="py-8 text-center text-[12.5px] text-[var(--cinema-text-muted)] flex flex-col items-center gap-2">
                     <ListVideo size={20} strokeWidth={1.5} />
                     <span>{t("drawer.playlistEmpty")}</span>
                   </div>
@@ -1791,7 +1806,9 @@ export function PlaybackStage({
                           key={`${item.path}-${idx}`}
                           className={cn(
                             "group flex items-center gap-1 rounded-[var(--radius-sm)] pr-1",
-                            active ? "bg-white/16" : "bg-white/4 hover:bg-white/10"
+                            active
+                              ? "bg-[var(--cinema-surface-active)]"
+                              : "bg-[var(--cinema-surface-subtle)] hover:bg-[var(--cinema-surface-hover)]"
                           )}
                         >
                           <button
@@ -1800,22 +1817,24 @@ export function PlaybackStage({
                             title={item.title}
                             className={cn(
                               "flex-1 min-w-0 flex items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--radius-sm)] text-left text-[12.5px] cursor-pointer border-0 bg-transparent",
-                              active ? "text-[var(--color-dark-accent)] font-medium" : "text-[#f8fafc]"
+                              active
+                                ? "text-[var(--cinema-accent)] font-medium"
+                                : "text-[var(--cinema-text-primary)]"
                             )}
                           >
                             <span className="flex items-center gap-2 min-w-0">
-                              <span className="luna-telemetry text-[11px] text-[#94a3b8] w-5 shrink-0">
+                              <span className="luna-telemetry text-[11px] text-[var(--cinema-text-muted)] w-5 shrink-0">
                                 {String(idx + 1).padStart(2, "0")}
                               </span>
                               <span className="truncate">{item.title}</span>
                               {isOnlineItem && (
-                                <span className="text-[10px] px-1 py-0.2 rounded bg-white/10 text-[#94a3b8] shrink-0">
+                                <span className="text-[10px] px-1 py-0.2 rounded bg-[var(--cinema-surface-item)] text-[var(--cinema-text-muted)] shrink-0">
                                   URL
                                 </span>
                               )}
                             </span>
                             {item.duration ? (
-                              <span className="luna-telemetry text-[11px] text-[#94a3b8] shrink-0">
+                              <span className="luna-telemetry text-[11px] text-[var(--cinema-text-muted)] shrink-0">
                                 {formatTimecode(item.duration)}
                               </span>
                             ) : null}
@@ -1828,7 +1847,7 @@ export function PlaybackStage({
                                 aria-label={t("drawer.playlistMoveUp")}
                                 title={t("drawer.playlistMoveUp")}
                                 onClick={() => onMovePlaylistItem(idx, idx - 1)}
-                                className="w-6 h-6 rounded border-0 bg-transparent text-[#cbd5e1] hover:bg-white/14 flex items-center justify-center cursor-pointer"
+                                className="w-6 h-6 rounded border-0 bg-transparent text-[var(--cinema-text-secondary)] hover:bg-[var(--cinema-surface-hover)] flex items-center justify-center cursor-pointer"
                               >
                                 <ArrowUp size={11} />
                               </button>
@@ -1839,7 +1858,7 @@ export function PlaybackStage({
                                 aria-label={t("drawer.playlistMoveDown")}
                                 title={t("drawer.playlistMoveDown")}
                                 onClick={() => onMovePlaylistItem(idx, idx + 1)}
-                                className="w-6 h-6 rounded border-0 bg-transparent text-[#cbd5e1] hover:bg-white/14 flex items-center justify-center cursor-pointer"
+                                className="w-6 h-6 rounded border-0 bg-transparent text-[var(--cinema-text-secondary)] hover:bg-[var(--cinema-surface-hover)] flex items-center justify-center cursor-pointer"
                               >
                                 <ArrowDown size={11} />
                               </button>
@@ -1850,7 +1869,7 @@ export function PlaybackStage({
                                 aria-label={t("drawer.playlistRemove")}
                                 title={t("drawer.playlistRemove")}
                                 onClick={() => onRemovePlaylistItem(idx)}
-                                className="w-6 h-6 rounded border-0 bg-transparent text-[#cbd5e1] hover:bg-white/14 hover:text-[#f87171] flex items-center justify-center cursor-pointer"
+                                className="w-6 h-6 rounded border-0 bg-transparent text-[var(--cinema-text-secondary)] hover:bg-[var(--cinema-surface-hover)] hover:text-[var(--cinema-danger)] flex items-center justify-center cursor-pointer"
                               >
                                 <X size={11} />
                               </button>
@@ -1866,17 +1885,17 @@ export function PlaybackStage({
 
             {activePluginDrawerSlot && (
               <div className="flex flex-col gap-3">
-                <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
+                <div className="flex items-center justify-between gap-2 pb-2 border-b border-[var(--cinema-hairline-soft)]">
                   <div className="flex items-center gap-2 min-w-0">
-                    <span className="text-[var(--color-dark-accent)] shrink-0">
+                    <span className="text-[var(--cinema-accent)] shrink-0">
                       <PluginSlotIcon name={activePluginDrawerSlot.icon} size={14} />
                     </span>
-                    <span className="text-[13px] font-semibold text-[#f8fafc] truncate">
+                    <span className="text-[13px] font-semibold text-[var(--cinema-text-primary)] truncate">
                       {resolveSlotLabel(activePluginDrawerSlot)}
                     </span>
                   </div>
                   {activePluginDrawerSlot.badge && (
-                    <span className="luna-telemetry text-[10.5px] px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-white/12 text-[var(--color-dark-accent)] shrink-0">
+                    <span className="luna-telemetry text-[10.5px] px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-[var(--cinema-surface-item)] text-[var(--cinema-accent)] shrink-0">
                       {activePluginDrawerSlot.badge}
                     </span>
                   )}
@@ -1884,7 +1903,7 @@ export function PlaybackStage({
                 <PluginSlotMount
                   slot={activePluginDrawerSlot}
                   locale={locale}
-                  theme="dark"
+                  theme={theme}
                   surface="cinema"
                   onBadgeChange={onSlotBadgeChange}
                 />

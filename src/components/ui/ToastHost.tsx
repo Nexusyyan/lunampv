@@ -1,6 +1,7 @@
 import { CheckCircle2, Info, AlertTriangle, XCircle } from "lucide-react";
 import type { ToastTone } from "../../types/plugin";
 import { cn } from "../../lib/cn";
+import { useTheme } from "../../lib/theme";
 
 export interface ToastItem {
   id: number;
@@ -15,7 +16,9 @@ interface ToastHostProps {
 }
 
 export function ToastHost({ toasts, cinema = false }: ToastHostProps) {
+  const { resolved: theme } = useTheme();
   if (toasts.length === 0) return null;
+  const darkCinema = cinema && theme === "dark";
 
   return (
     <div
@@ -40,9 +43,11 @@ export function ToastHost({ toasts, cinema = false }: ToastHostProps) {
             key={toast.id}
             className={cn(
               "flex items-center gap-2 px-3.5 py-2 rounded-[var(--radius-pill)] text-[12.5px] font-medium border",
-              cinema
+              darkCinema
                 ? "luna-cinema-popover text-[var(--color-cinema-text-primary)]"
-                : "luna-surface shadow-[var(--luna-popover-shadow)]"
+                : cinema
+                  ? "bg-[rgba(255,255,255,0.92)] border-[rgba(15,23,42,0.12)] text-[var(--color-light-text-primary)] shadow-[0_10px_28px_rgba(15,23,42,0.18)] backdrop-blur-[16px]"
+                  : "luna-surface shadow-[var(--luna-popover-shadow)]"
             )}
           >
             <Icon
@@ -50,13 +55,13 @@ export function ToastHost({ toasts, cinema = false }: ToastHostProps) {
               className={cn(
                 "shrink-0",
                 toast.tone === "success" &&
-                  (cinema ? "text-[var(--color-dark-success)]" : "text-[var(--luna-success)]"),
+                  (darkCinema ? "text-[var(--color-dark-success)]" : "text-[var(--luna-success)]"),
                 toast.tone === "warning" &&
-                  (cinema ? "text-[var(--color-dark-warning)]" : "text-[var(--luna-warning)]"),
+                  (darkCinema ? "text-[var(--color-dark-warning)]" : "text-[var(--luna-warning)]"),
                 isDanger &&
-                  (cinema ? "text-[var(--color-dark-danger)]" : "text-[var(--luna-danger)]"),
+                  (darkCinema ? "text-[var(--color-dark-danger)]" : "text-[var(--luna-danger)]"),
                 toast.tone === "info" &&
-                  (cinema ? "text-[var(--color-dark-accent)]" : "text-[var(--luna-accent)]")
+                  (darkCinema ? "text-[var(--color-dark-accent)]" : "text-[var(--luna-accent)]")
               )}
             />
             <span className="max-w-[420px] truncate">{toast.message}</span>

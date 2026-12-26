@@ -1150,4 +1150,80 @@ describe("core UI views", () => {
     settingsSpy.mockRestore();
     pendingSpy.mockRestore();
   });
+
+  it("propagates Light theme to PlaybackStage chrome and plugin inspector tabs with topbar theme toggle", () => {
+    let mountedPluginTheme: string | undefined;
+    const themeProbeSlot: RegisteredPluginSlot = {
+      id: "watch-together-inspector",
+      pluginId: "watch-together",
+      slotType: "inspector-tab",
+      title: "Watch Together",
+      icon: "users",
+      translate: (k) => k,
+      mount(container, api) {
+        mountedPluginTheme = api.getTheme();
+        container.textContent = `theme:${mountedPluginTheme}`;
+      },
+    };
+
+    render(
+      <I18nProvider initialPreference="en">
+        <ThemeProvider initialPreference="light">
+          <PlaybackStage
+            platform={MAC_PLATFORM}
+            settings={DEFAULT_SETTINGS}
+            telemetry={{
+              ...EMPTY_TELEMETRY,
+              video_width: 1920,
+              video_height: 1080,
+              time_pos: 30,
+              duration: 600,
+              media_title: "Light Theme Demo",
+            }}
+            tracks={[]}
+            chapters={[]}
+            playlist={{ items: [], current_index: null }}
+            fullscreen={false}
+            drawerOpen
+            activeDrawerTab="watch-together-inspector"
+            hudOverlaySlots={[]}
+            toolbarSlots={[]}
+            inspectorSlots={[themeProbeSlot]}
+            onSetDrawerOpen={vi.fn()}
+            onSetDrawerTab={vi.fn()}
+            onReturnHome={vi.fn()}
+            onOpenSettings={vi.fn()}
+            onTogglePlay={vi.fn()}
+            onSeekTo={vi.fn()}
+            onSetVolume={vi.fn()}
+            onToggleMute={vi.fn()}
+            onSetSpeed={vi.fn()}
+            onSelectAudioTrack={vi.fn()}
+            onSelectSubtitleTrack={vi.fn()}
+            onPickSubtitle={vi.fn()}
+            onAdjustSubDelay={vi.fn()}
+            onResetSubDelay={vi.fn()}
+            onAdjustSubScale={vi.fn()}
+            onResetSubScale={vi.fn()}
+            onScreenshot={vi.fn()}
+            onToggleFullscreen={vi.fn()}
+            onDropMediaFile={vi.fn()}
+            onDropSubtitleFile={vi.fn()}
+            onPlayPlaylistIndex={vi.fn()}
+            onAddPlaylistFile={vi.fn()}
+            onClearPlaylist={vi.fn()}
+            onSlotBadgeChange={vi.fn()}
+          />
+        </ThemeProvider>
+      </I18nProvider>
+    );
+
+    const stageRoot = screen.getByTestId("inspector-drawer").closest("[data-cinema-theme]");
+    expect(stageRoot).toHaveAttribute("data-cinema-theme", "light");
+    expect(mountedPluginTheme).toBe("light");
+
+    // Topbar theme toggle switches PlaybackStage smoothly to dark
+    fireEvent.click(screen.getByLabelText("Switch to dark theme"));
+    expect(stageRoot).toHaveAttribute("data-cinema-theme", "dark");
+  });
 });

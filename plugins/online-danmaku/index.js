@@ -76,23 +76,33 @@ const PLUGIN_CSS = `
   --od-track-bg: rgba(148, 163, 184, 0.25);
 }
 .od-root[data-surface="settings"][data-theme="light"],
+.od-root[data-surface="dialog"][data-theme="light"],
+.od-root[data-surface="inspector"][data-theme="light"] {
+  --od-card-bg: rgba(15, 23, 42, 0.035);
+  --od-card-border: rgba(15, 23, 42, 0.11);
+  --od-input-bg: rgba(255, 255, 255, 0.92);
+  --od-input-border: rgba(15, 23, 42, 0.16);
+  --od-focus-ring: rgba(37, 99, 235, 0.15);
+  --od-text: var(--color-light-text-primary, #0f172a);
+  --od-text-sub: var(--color-light-text-secondary, #334155);
+  --od-text-muted: var(--color-light-text-muted, #475569);
+  --od-accent: var(--color-light-accent, #2563eb);
+  --od-accent-hover: var(--color-light-accent-hover, #1d4ed8);
+  --od-on-accent: var(--color-light-on-accent, #ffffff);
+  --od-btn-bg: rgba(255, 255, 255, 0.92);
+  --od-btn-hover: var(--color-light-surface-subtle, #edf1f7);
+  --od-btn-border: rgba(15, 23, 42, 0.12);
+  --od-track-bg: #cbd5e1;
+  --od-switch-off: rgba(148, 163, 184, 0.44);
+}
+.od-root[data-surface="settings"][data-theme="light"],
 .od-root[data-surface="dialog"][data-theme="light"] {
   --od-card-bg: var(--color-light-canvas, #f4f6fa);
   --od-card-border: var(--color-light-border, #dce3ee);
   --od-input-bg: var(--color-light-surface, #ffffff);
   --od-input-border: var(--color-light-border-strong, #c2cdde);
-  --od-focus-ring: rgba(37, 99, 235, 0.15);
-  --od-text: var(--color-light-text-primary, #0f172a);
-  --od-text-sub: var(--color-light-text-secondary, #334155);
-  --od-text-muted: var(--color-light-text-muted, #64748b);
-  --od-accent: var(--color-light-accent, #2563eb);
-  --od-accent-hover: var(--color-light-accent-hover, #1d4ed8);
-  --od-on-accent: var(--color-light-on-accent, #ffffff);
   --od-btn-bg: var(--color-light-surface, #ffffff);
-  --od-btn-hover: var(--color-light-surface-subtle, #edf1f7);
   --od-btn-border: var(--color-light-border, #dce3ee);
-  --od-track-bg: #cbd5e1;
-  --od-switch-off: rgba(148, 163, 184, 0.44);
 }
 
 .od-card {
@@ -496,8 +506,7 @@ const PLUGIN_CSS = `
   background: rgba(255, 255, 255, 0.08);
   color: var(--od-text-sub);
 }
-.od-root[data-surface="dialog"][data-theme="light"] .od-pill,
-.od-root[data-surface="settings"][data-theme="light"] .od-pill {
+.od-root[data-theme="light"] .od-pill {
   background: var(--color-light-surface-hover, #e4eaf3);
   color: var(--color-light-text-secondary, #334155);
 }
@@ -505,8 +514,7 @@ const PLUGIN_CSS = `
   background: rgba(74, 222, 128, 0.16);
   color: var(--color-dark-success, #4ade80);
 }
-.od-root[data-surface="settings"][data-theme="light"] .od-pill[data-tone="ok"],
-.od-root[data-surface="dialog"][data-theme="light"] .od-pill[data-tone="ok"] {
+.od-root[data-theme="light"] .od-pill[data-tone="ok"] {
   background: rgba(21, 128, 61, 0.12);
   color: var(--color-light-success, #15803d);
 }

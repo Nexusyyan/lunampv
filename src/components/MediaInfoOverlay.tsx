@@ -268,16 +268,16 @@ export function MediaInfoOverlay({
       aria-label={t("stats.title")}
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
-      className="luna-cinema-popover luna-cinema-drawer-blur fixed top-[56px] left-[16px] z-35 w-[min(396px,calc(100vw-32px))] max-h-[calc(100vh-140px)] overflow-y-auto luna-scroll p-3.5 flex flex-col gap-3 text-[#f8fafc]"
+      className="luna-cinema-popover luna-cinema-drawer-blur fixed top-[56px] left-[16px] z-35 w-[min(396px,calc(100vw-32px))] max-h-[calc(100vh-140px)] overflow-y-auto luna-scroll p-3.5 flex flex-col gap-3 text-[var(--cinema-text-primary)]"
     >
-      <header className="flex items-center justify-between gap-2 pb-2 border-b border-white/12">
+      <header className="flex items-center justify-between gap-2 pb-2 border-b border-[var(--cinema-hairline-soft)]">
         <div className="flex items-center gap-2 min-w-0">
-          <Activity size={14} strokeWidth={1.8} className="text-[var(--color-dark-accent)] shrink-0" />
+          <Activity size={14} strokeWidth={1.8} className="text-[var(--cinema-accent)] shrink-0" />
           <h2 className="m-0 text-[13px] font-semibold tracking-[-0.01em] truncate">
             {t("stats.title")}
           </h2>
           {shortcutLabel && (
-            <kbd className="luna-telemetry text-[10.5px] px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-white/10 text-[#cbd5e1] shrink-0">
+            <kbd className="luna-telemetry text-[10.5px] px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-[var(--cinema-surface-item)] text-[var(--cinema-text-secondary)] shrink-0">
               {shortcutLabel}
             </kbd>
           )}
@@ -294,17 +294,17 @@ export function MediaInfoOverlay({
       </header>
 
       <div className="flex flex-col gap-1 min-w-0">
-        <div className="text-[12.5px] font-medium text-[#f8fafc] truncate" title={titleDisplay}>
+        <div className="text-[12.5px] font-medium text-[var(--cinema-text-primary)] truncate" title={titleDisplay}>
           {titleDisplay}
         </div>
-        <div className="luna-telemetry text-[11px] text-[#94a3b8] truncate" title={sourceDisplay}>
+        <div className="luna-telemetry text-[11px] text-[var(--cinema-text-muted)] truncate" title={sourceDisplay}>
           {sourceDisplay}
         </div>
       </div>
 
       {/* Video & Renderer */}
-      <div className="flex flex-col gap-1.5 pt-2 border-t border-white/10">
-        <div className="text-[11px] font-semibold text-[#94a3b8]">{t("stats.section.video")}</div>
+      <div className="flex flex-col gap-1.5 pt-2 border-t border-[var(--cinema-hairline-soft)]">
+        <div className="text-[11px] font-semibold text-[var(--cinema-text-muted)]">{t("stats.section.video")}</div>
         <StatRow
           label={t("stats.codec")}
           value={videoCodecDisplay}
@@ -331,8 +331,8 @@ export function MediaInfoOverlay({
       </div>
 
       {/* Audio */}
-      <div className="flex flex-col gap-1.5 pt-2 border-t border-white/10">
-        <div className="text-[11px] font-semibold text-[#94a3b8]">{t("stats.section.audio")}</div>
+      <div className="flex flex-col gap-1.5 pt-2 border-t border-[var(--cinema-hairline-soft)]">
+        <div className="text-[11px] font-semibold text-[var(--cinema-text-muted)]">{t("stats.section.audio")}</div>
         <StatRow
           label={t("stats.audioStream")}
           value={audioParts.join(" / ") || "--"}
@@ -341,8 +341,8 @@ export function MediaInfoOverlay({
       </div>
 
       {/* Sync, Cache & Pipeline */}
-      <div className="flex flex-col gap-1.5 pt-2 border-t border-white/10">
-        <div className="text-[11px] font-semibold text-[#94a3b8]">{t("stats.section.pipeline")}</div>
+      <div className="flex flex-col gap-1.5 pt-2 border-t border-[var(--cinema-hairline-soft)]">
+        <div className="text-[11px] font-semibold text-[var(--cinema-text-muted)]">{t("stats.section.pipeline")}</div>
         <StatRow
           label={t("stats.drops")}
           value={t("stats.dropsValue", { vo: voDrop, dec: decDrop, delayed: voDelayed })}
@@ -390,15 +390,15 @@ function StatRow({
 }) {
   return (
     <div className="flex items-baseline justify-between gap-3 text-[11.5px] min-w-0">
-      <span className="text-[#94a3b8] shrink-0">{label}</span>
+      <span className="text-[var(--cinema-text-muted)] shrink-0">{label}</span>
       <span
         title={title ?? value}
         className={
           tone === "warn"
-            ? "luna-telemetry text-[11.5px] text-[var(--color-dark-warning)] text-right truncate"
+            ? "luna-telemetry text-[11.5px] text-[var(--cinema-warning)] text-right truncate"
             : tone === "ok"
-              ? "luna-telemetry text-[11.5px] text-[var(--color-dark-success)] text-right truncate"
-              : "luna-telemetry text-[11.5px] text-[#f1f5f9] text-right truncate"
+              ? "luna-telemetry text-[11.5px] text-[var(--cinema-success)] text-right truncate"
+              : "luna-telemetry text-[11.5px] text-[var(--cinema-text-primary)] text-right truncate"
         }
       >
         {value}
