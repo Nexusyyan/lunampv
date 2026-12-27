@@ -1,5 +1,5 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App, isNetworkMediaUrl } from "../App";
 import {
   MediaInfoOverlay,
@@ -49,6 +49,11 @@ function wrap(ui: React.ReactElement, locale: "en" | "zh-CN" = "en") {
 describe("core UI views", () => {
   beforeEach(() => {
     resetPreviewStoreForTest();
+    document.documentElement.lang = "";
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   it("renders clean LaunchHome without redundant header clutter and hides Plugins card when empty", () => {
@@ -279,19 +284,25 @@ describe("core UI views", () => {
 
   it("invokes mpvAttachAndInit strictly once even when saved locale differs from default", async () => {
     const attachSpy = vi.spyOn(ipc, "mpvAttachAndInit");
-    const settingsSpy = vi.spyOn(ipc, "settingsGet").mockResolvedValue({
+    vi.spyOn(ipc, "settingsGet").mockResolvedValue({
       ...DEFAULT_SETTINGS,
       locale: "zh-CN",
     });
 
     render(<App />);
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 40));
-    });
+    await waitFor(
+      () => {
+        expect(attachSpy).toHaveBeenCalledTimes(1);
+        expect(document.documentElement.lang).toBe("zh-CN");
+      },
+      { timeout: 3000 }
+    );
 
+    // Allow any follow-up effects after locale change to settle and confirm no second init.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
     expect(attachSpy).toHaveBeenCalledTimes(1);
-    attachSpy.mockRestore();
-    settingsSpy.mockRestore();
   });
 
   it("renders 308px TrayPopover cleanly, hides controls when idle, and uses zero idle timers", async () => {
@@ -562,7 +573,7 @@ describe("core UI views", () => {
 
   it("re-fetches tracks automatically once libmpv demux finishes and deduplicates live volume toasts", async () => {
     let trackCallCount = 0;
-    const tracksSpy = vi.spyOn(ipc, "mpvGetTracks").mockImplementation(async () => {
+    vi.spyOn(ipc, "mpvGetTracks").mockImplementation(async () => {
       trackCallCount += 1;
       if (trackCallCount <= 1) {
         return [];
@@ -590,23 +601,35 @@ describe("core UI views", () => {
         },
       ];
     });
-    const pickSpy = vi.spyOn(ipc, "appPickMediaFile").mockResolvedValue("/demo/async_demux.mp4");
+    vi.spyOn(ipc, "appPickMediaFile").mockResolvedValue("/demo/async_demux.mp4");
 
     render(<App />);
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 40));
-    });
+    await waitFor(
+      () => {
+        expect(screen.getByTestId("home-plugins-card")).toBeInTheDocument();
+        expect(screen.getByText("Open file")).toBeInTheDocument();
+      },
+      { timeout: 3000 }
+    );
 
     // Open media file (first track fetch returns [], mimicking async libmpv demux)
     fireEvent.click(screen.getByText("Open file"));
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 260));
-    });
+    await waitFor(
+      () => {
+        expect(screen.getByLabelText("Inspector drawer")).toBeInTheDocument();
+      },
+      { timeout: 3000 }
+    );
 
     // Open drawer -> Tracks tab should now display auto-refetched video & audio tracks
     fireEvent.click(screen.getByLabelText("Inspector drawer"));
-    expect(screen.getByText("1080p H.264")).toBeInTheDocument();
-    expect(screen.getByText("Stereo AAC (eng)")).toBeInTheDocument();
+    await waitFor(
+      () => {
+        expect(screen.getByText("1080p H.264")).toBeInTheDocument();
+        expect(screen.getByText("Stereo AAC (eng)")).toBeInTheDocument();
+      },
+      { timeout: 3000 }
+    );
 
     // Rapid volume key presses should show a single updated toast instead of stacking
     fireEvent.keyDown(window, { key: "ArrowDown" });
@@ -614,14 +637,12 @@ describe("core UI views", () => {
       await new Promise((resolve) => setTimeout(resolve, 15));
     });
     fireEvent.keyDown(window, { key: "ArrowDown" });
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 15));
-    });
-    const volumeToasts = screen.getAllByText(/^Volume \d+%$/);
-    expect(volumeToasts).toHaveLength(1);
-
-    tracksSpy.mockRestore();
-    pickSpy.mockRestore();
+    await waitFor(
+      () => {
+        expect(screen.getAllByText(/^Volume \d+%$/)).toHaveLength(1);
+      },
+      { timeout: 3000 }
+    );
   });
 
   it("respects authoritative nativeOsTheme light mode in SettingsModal even when preference is system", () => {
@@ -654,29 +675,31 @@ describe("core UI views", () => {
   });
 
   it("opens home plugin cards in a focused theme-matched modal without jumping to black cinema stage, and toggles cinema toolbar drawers on second click", async () => {
-    const pickSpy = vi.spyOn(ipc, "appPickMediaFile").mockResolvedValue("/demo/toggle_test.mp4");
-    const settingsSpy = vi.spyOn(ipc, "settingsGet").mockResolvedValue({
+    vi.spyOn(ipc, "appPickMediaFile").mockResolvedValue("/demo/toggle_test.mp4");
+    vi.spyOn(ipc, "settingsGet").mockResolvedValue({
       ...DEFAULT_SETTINGS,
       theme: "light",
       locale: "en",
     });
 
     render(<App />);
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 60));
+    const pluginsCard = await waitFor(() => screen.getByTestId("home-plugins-card"), {
+      timeout: 3000,
     });
 
     // 1. Clicking Watch Together on Launch Home opens centered Light modal instead of black Cinema stage.
-    const pluginsCard = screen.getByTestId("home-plugins-card");
     const wtBtn = pluginsCard.querySelector("button");
     expect(wtBtn).not.toBeNull();
     fireEvent.click(wtBtn!);
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    });
 
-    const pluginModal = screen.getByTestId("home-plugin-modal");
-    expect(pluginModal).toHaveAttribute("open");
+    const pluginModal = await waitFor(
+      () => {
+        const el = screen.getByTestId("home-plugin-modal");
+        expect(el).toHaveAttribute("open");
+        return el;
+      },
+      { timeout: 3000 }
+    );
     expect(pluginModal).toHaveAttribute("data-theme", "light");
     expect(screen.queryByTestId("cinema-hud")).not.toBeInTheDocument();
 
@@ -686,10 +709,12 @@ describe("core UI views", () => {
 
     // 2. Enter Cinema stage via Open file, then verify Quality Lab toolbar button toggles drawer OPEN and CLOSED.
     fireEvent.click(screen.getByText("Open file"));
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 60));
-    });
-    expect(screen.getByTestId("cinema-hud")).toBeInTheDocument();
+    await waitFor(
+      () => {
+        expect(screen.getByTestId("cinema-hud")).toBeInTheDocument();
+      },
+      { timeout: 3000 }
+    );
 
     const qualityLabToolbarBtn = screen.getByRole("button", { name: "Quality Lab" });
     fireEvent.click(qualityLabToolbarBtn);
@@ -706,17 +731,16 @@ describe("core UI views", () => {
     });
     expect(screen.getByTestId("cinema-context-menu")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("menuitem", { name: /Media info/i }));
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 40));
-    });
-    expect(screen.getByTestId("media-info-overlay")).toBeInTheDocument();
+    await waitFor(
+      () => {
+        expect(screen.getByTestId("media-info-overlay")).toBeInTheDocument();
+      },
+      { timeout: 3000 }
+    );
 
     // Keyboard shortcut toggles Media Info overlay closed cleanly.
     fireEvent.keyDown(window, { key: "I", code: "KeyI", shiftKey: true });
     expect(screen.queryByTestId("media-info-overlay")).not.toBeInTheDocument();
-
-    pickSpy.mockRestore();
-    settingsSpy.mockRestore();
   });
 
   it("allows recording and persisting custom shortcuts in Settings -> Keymaps", () => {
@@ -777,7 +801,7 @@ describe("core UI views", () => {
       formatVfSummary("vapoursynth=file=D\\:\\vs\\mvtools_display.vpy:buffered-frames=4")
     ).toBe("mvtools_display.vpy");
 
-    const statsSpy = vi.spyOn(ipc, "mpvGetMediaStats").mockResolvedValue({
+    vi.spyOn(ipc, "mpvGetMediaStats").mockResolvedValue({
       file_format: "mov,mp4,m4a,3gp,3g2,mj2",
       file_size: 64_000_000,
       video_codec: "H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10",
@@ -835,11 +859,7 @@ describe("core UI views", () => {
       )
     );
 
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    });
-
-    const codecValue = screen.getByText("H.264 / nv12");
+    const codecValue = await waitFor(() => screen.getByText("H.264 / nv12"), { timeout: 3000 });
     expect(codecValue).toHaveAttribute(
       "title",
       "H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10 / nv12"
@@ -856,8 +876,6 @@ describe("core UI views", () => {
     // Pressing Escape dismisses the Media Info overlay.
     fireEvent.keyDown(window, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
-
-    statsSpy.mockRestore();
   });
 
   it("exposes browser bookmarklet copy control in Settings General tab", async () => {
@@ -912,7 +930,7 @@ describe("core UI views", () => {
     let openMediaHandler:
       | ((payload: { path: string; start_time?: number; title?: string }) => void)
       | null = null;
-    const onOpenMediaSpy = vi.spyOn(ipc, "onOpenMedia").mockImplementation(async (cb) => {
+    vi.spyOn(ipc, "onOpenMedia").mockImplementation(async (cb) => {
       openMediaHandler = cb;
       return () => {
         openMediaHandler = null;
@@ -928,48 +946,52 @@ describe("core UI views", () => {
 
     render(<App />);
 
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 60));
-    });
-
-    expect(pendingSpy).toHaveBeenCalledTimes(1);
-    expect(openUrlSpy).toHaveBeenCalledWith(
-      "https://cdn.example.com/stream.m3u8",
-      undefined,
-      undefined,
-      "Live Feed",
-      42
+    await waitFor(
+      () => {
+        expect(pendingSpy).toHaveBeenCalledTimes(1);
+        expect(openUrlSpy).toHaveBeenCalledWith(
+          "https://cdn.example.com/stream.m3u8",
+          undefined,
+          undefined,
+          "Live Feed",
+          42
+        );
+        expect(openMediaHandler).not.toBeNull();
+      },
+      { timeout: 3000 }
     );
     expect(openFileSpy).not.toHaveBeenCalled();
 
     // Hot local file open routes to mpvOpenFile while hot HTTP URL routes to mpvOpenUrl.
-    expect(openMediaHandler).not.toBeNull();
-    await act(async () => {
+    act(() => {
       openMediaHandler?.({ path: "/demo/local_episode.mkv", start_time: 10 });
-      await new Promise((resolve) => setTimeout(resolve, 30));
     });
-    expect(openFileSpy).toHaveBeenCalledWith("/demo/local_episode.mkv", 10);
+    await waitFor(
+      () => {
+        expect(openFileSpy).toHaveBeenCalledWith("/demo/local_episode.mkv", 10);
+      },
+      { timeout: 3000 }
+    );
 
-    await act(async () => {
+    act(() => {
       openMediaHandler?.({
         path: "https://cdn.example.com/second.mp4",
         start_time: 5,
         title: "Second Clip",
       });
-      await new Promise((resolve) => setTimeout(resolve, 30));
     });
-    expect(openUrlSpy).toHaveBeenCalledWith(
-      "https://cdn.example.com/second.mp4",
-      undefined,
-      undefined,
-      "Second Clip",
-      5
+    await waitFor(
+      () => {
+        expect(openUrlSpy).toHaveBeenCalledWith(
+          "https://cdn.example.com/second.mp4",
+          undefined,
+          undefined,
+          "Second Clip",
+          5
+        );
+      },
+      { timeout: 3000 }
     );
-
-    onOpenMediaSpy.mockRestore();
-    pendingSpy.mockRestore();
-    openUrlSpy.mockRestore();
-    openFileSpy.mockRestore();
   });
 
   it("renders LaunchHome active session banner and PluginWorkspaceView with macOS chrome and file drop", () => {
@@ -1090,65 +1112,56 @@ describe("core UI views", () => {
 
     // Verify real App keyboard dispatch sends explicit mpv seek flags and bubbles Alt+Arrow from seekbar
     const cmdSpy = vi.spyOn(ipc, "mpvCommand");
-    const settingsSpy = vi.spyOn(ipc, "settingsGet").mockResolvedValue({
+    vi.spyOn(ipc, "settingsGet").mockResolvedValue({
       ...DEFAULT_SETTINGS,
       locale: "en",
       keyframe_seek: true,
     });
-    const pendingSpy = vi.spyOn(ipc, "appTakePendingOpenMedia").mockResolvedValue({
+    vi.spyOn(ipc, "appTakePendingOpenMedia").mockResolvedValue({
       path: "/demo/keyframe_test.mkv",
       start_time: 12,
     });
 
     render(<App />);
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 60));
-    });
+    const seekbar = await waitFor(
+      () => screen.getByRole("slider", { name: "Seek playback position" }),
+      { timeout: 3000 }
+    );
     cmdSpy.mockClear();
 
     // Playing state: 5s seek uses relative+keyframes, 1s uses relative+exact, Alt+Left uses playing nudge
     fireEvent.keyDown(window, { key: "ArrowRight" });
-    await act(async () => {
-      await Promise.resolve();
+    await waitFor(() => {
+      expect(cmdSpy).toHaveBeenLastCalledWith(["seek", "5", "relative+keyframes"]);
     });
-    expect(cmdSpy).toHaveBeenLastCalledWith(["seek", "5", "relative+keyframes"]);
 
     fireEvent.keyDown(window, { key: "ArrowLeft", shiftKey: true });
-    await act(async () => {
-      await Promise.resolve();
+    await waitFor(() => {
+      expect(cmdSpy).toHaveBeenLastCalledWith(["seek", "-1", "relative+exact"]);
     });
-    expect(cmdSpy).toHaveBeenLastCalledWith(["seek", "-1", "relative+exact"]);
 
     fireEvent.keyDown(window, { key: "ArrowRight", altKey: true });
-    await act(async () => {
-      await Promise.resolve();
+    await waitFor(() => {
+      expect(cmdSpy).toHaveBeenLastCalledWith(["seek", "0.05", "relative+keyframes"]);
+      expect(screen.getByText("Next keyframe")).toBeInTheDocument();
     });
-    expect(cmdSpy).toHaveBeenLastCalledWith(["seek", "0.05", "relative+keyframes"]);
-    expect(screen.getByText("Next keyframe")).toBeInTheDocument();
 
     // Seekbar must not swallow Alt+ArrowLeft when focused
-    const seekbar = screen.getByRole("slider", { name: "Seek playback position" });
     fireEvent.keyDown(seekbar, { key: "ArrowLeft", altKey: true });
-    await act(async () => {
-      await Promise.resolve();
+    await waitFor(() => {
+      expect(cmdSpy).toHaveBeenLastCalledWith(["seek", "-0.5", "relative+keyframes"]);
+      expect(screen.getByText("Previous keyframe")).toBeInTheDocument();
     });
-    expect(cmdSpy).toHaveBeenLastCalledWith(["seek", "-0.5", "relative+keyframes"]);
-    expect(screen.getByText("Previous keyframe")).toBeInTheDocument();
 
     // Pause playback, then Alt+ArrowLeft uses fine -0.05s keyframe step
     fireEvent.keyDown(window, { key: " ", code: "Space" });
-    await act(async () => {
-      await Promise.resolve();
+    await waitFor(() => {
+      expect(screen.getByLabelText("Play")).toBeInTheDocument();
     });
     fireEvent.keyDown(window, { key: "ArrowLeft", altKey: true });
-    await act(async () => {
-      await Promise.resolve();
+    await waitFor(() => {
+      expect(cmdSpy).toHaveBeenLastCalledWith(["seek", "-0.05", "relative+keyframes"]);
     });
-    expect(cmdSpy).toHaveBeenLastCalledWith(["seek", "-0.05", "relative+keyframes"]);
-
-    cmdSpy.mockRestore();
-    settingsSpy.mockRestore();
-    pendingSpy.mockRestore();
   });
 
   it("propagates Light theme to PlaybackStage chrome and plugin inspector tabs with topbar theme toggle", () => {

@@ -596,7 +596,12 @@ async function loadPreviewPlugins(): Promise<PluginRecord[]> {
   if (previewStore.plugins) {
     return previewStore.plugins.map((p) => ({ ...p }));
   }
-  if (typeof fetch === "function" && typeof window !== "undefined" && window.location.protocol.startsWith("http")) {
+  if (
+    typeof fetch === "function" &&
+    typeof window !== "undefined" &&
+    window.location.protocol.startsWith("http") &&
+    (import.meta as ImportMeta & { env?: { MODE?: string } }).env?.MODE !== "test"
+  ) {
     try {
       const resp = await fetch("/preview-plugins.json");
       if (resp.ok) {
