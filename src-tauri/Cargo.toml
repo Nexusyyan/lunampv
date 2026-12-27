@@ -24,6 +24,7 @@ clap.workspace = true
 dirs.workspace = true
 lunampv-core.workspace = true
 lunampv-mpv.workspace = true
+lunampv-quic.workspace = true
 lunampv-plugin.workspace = true
 lunampv-capture.workspace = true
 lunampv-updater.workspace = true

@@ -1,0 +1,24 @@
+[package]
+name = "lunampv-quic"
+description = "QUIC BBR media transport server and local HTTP-to-QUIC bridge proxy for LunaMPV Watch Together"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+hex.workspace = true
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+rcgen = "0.13"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+url = "2"
+
+[dev-dependencies]
+reqwest.workspace = true
+tempfile = "3"

@@ -303,6 +303,8 @@ export interface SubprocessOutput {
 export interface HttpShareInfo {
   share_id: string;
   port: number;
+  quic_port?: number;
+  cert_sha256?: string;
   token: string;
   filename: string;
   file_size: number;

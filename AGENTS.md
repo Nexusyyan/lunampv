@@ -9,6 +9,7 @@
 - **Key paths**:
   - `crates/lunampv-core/` -- Core settings, keymaps, history, watch-later, playlist, and i18n models
   - `crates/lunampv-mpv/` -- Dynamic `libmpv` FFI (`libloading`), dedicated worker thread, and non-blocking telemetry snapshot cache
+  - `crates/lunampv-quic/` -- QUIC + BBR (`quinn` / `rustls-ring`, `MTU 1200`) media transport server and local HTTP-to-QUIC bridge proxy for VOD & Live sharing
   - `crates/lunampv-plugin/` -- Declarative JS/TS plugin manifest loader, permission broker, and host capability bridges
   - `crates/lunampv-updater/` -- Cross-platform GitHub Releases self-updater (`SHA256SUMS.txt` + binary validation + atomic swap/rollback)
   - `src-tauri/` -- Tauri v2 host, macOS/Windows native video overlay glue, and custom `tray-popup` lifecycle

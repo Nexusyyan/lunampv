@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/lunampv-core",
     "crates/lunampv-mpv",
+    "crates/lunampv-quic",
     "crates/lunampv-plugin",
     "crates/lunampv-capture",
     "crates/lunampv-updater",
@@ -39,6 +40,7 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 
 lunampv-core = { path = "crates/lunampv-core" }
 lunampv-mpv = { path = "crates/lunampv-mpv" }
+lunampv-quic = { path = "crates/lunampv-quic" }
 lunampv-plugin = { path = "crates/lunampv-plugin" }
 lunampv-capture = { path = "crates/lunampv-capture" }
 lunampv-updater = { path = "crates/lunampv-updater" }

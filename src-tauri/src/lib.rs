@@ -24,6 +24,7 @@ use lunampv_core::{
 };
 use lunampv_mpv::MpvController;
 use lunampv_plugin::{PluginHost, WsEvent};
+use lunampv_quic::QuicMediaProxyManager;
 use lunampv_updater::{UpdateCheckResult, Updater, UpdaterConfig};
 use serde::Serialize;
 use std::path::PathBuf;
@@ -71,6 +72,7 @@ pub struct AppState {
     pub mpv: Arc<MpvController>,
     pub plugins: Arc<PluginHost>,
     pub capture: Arc<LiveCaptureManager>,
+    pub quic_proxy: Arc<QuicMediaProxyManager>,
     pub thumbnails: Arc<ThumbnailExtractor>,
     pub updater: Arc<Updater>,
     pub wid: i64,
@@ -704,6 +706,7 @@ pub fn run_gui(opts: GuiLaunchOptions) {
                 mpv: Arc::new(MpvController::new()),
                 plugins,
                 capture: Arc::new(LiveCaptureManager::new()),
+                quic_proxy: Arc::new(QuicMediaProxyManager::new()),
                 thumbnails: Arc::new(ThumbnailExtractor::default()),
                 updater,
                 wid: overlay.wid,
@@ -797,6 +800,7 @@ pub fn run_gui(opts: GuiLaunchOptions) {
                 WindowEvent::Destroyed => {
                     let state = window.app_handle().state::<AppState>();
                     state.capture.stop_all();
+                    state.quic_proxy.stop_all();
                     if state.mpv.is_initialized() {
                         let mpv = Arc::clone(&state.mpv);
                         let _ = std::thread::Builder::new()
@@ -906,6 +910,7 @@ pub fn run_gui(opts: GuiLaunchOptions) {
                 }
                 remove_runtime_status(state.store.data_dir());
                 state.capture.stop_all();
+                state.quic_proxy.stop_all();
                 state.plugins.ws.close_all();
                 platform::cleanup_overlay();
                 // On macOS, NSApplication terminate: invokes applicationWillTerminate: -> RunEvent::Exit

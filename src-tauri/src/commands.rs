@@ -169,6 +169,7 @@ pub async fn mpv_open_file(
     window: WebviewWindow,
     app: AppHandle,
 ) -> Result<(), String> {
+    app.state::<AppState>().quic_proxy.stop_all();
     let mpv = Arc::clone(&app.state::<AppState>().mpv);
     let path_for_mpv = path.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -194,11 +195,21 @@ pub async fn mpv_open_url(
     start_time: Option<f64>,
     app: AppHandle,
 ) -> Result<(), String> {
+    let quic_proxy = Arc::clone(&app.state::<AppState>().quic_proxy);
+    let resolution = quic_proxy.prepare_for_url(&url).await;
+    let effective_url = resolution.effective_url().to_string();
+
     let mpv = Arc::clone(&app.state::<AppState>().mpv);
     let hdrs = headers.unwrap_or_default();
     tauri::async_runtime::spawn_blocking(move || {
-        mpv.open_url(&url, &hdrs, audio_url.as_deref(), title.as_deref(), start_time)
-            .map_err(|e| e.to_string())
+        mpv.open_url(
+            &effective_url,
+            &hdrs,
+            audio_url.as_deref(),
+            title.as_deref(),
+            start_time,
+        )
+        .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| format!("mpv_open_url join error: {e}"))?

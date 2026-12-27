@@ -11,6 +11,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use lunampv_quic::{
+    LiveFrame, LiveSubscriberFactory, LiveSubscription, QuicLiveServer, append_quic_params,
+};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Notify, mpsc, watch};
@@ -25,7 +28,7 @@ const HEADER_WAIT_TIMEOUT: Duration = Duration::from_secs(6);
 
 struct Subscriber {
     id: u64,
-    tx: mpsc::Sender<Arc<MkvChunk>>,
+    tx: mpsc::Sender<Arc<LiveFrame>>,
 }
 
 struct BroadcasterInner {
@@ -39,13 +42,14 @@ struct BroadcasterInner {
     keyframe_requested: Arc<AtomicBool>,
 }
 
-/// Active multi-viewer HTTP/1.1 chunked `.mkv` broadcast server.
+/// Active multi-viewer HTTP/1.1 chunked + QUIC BBR `.mkv` broadcast server.
 pub struct LiveHttpBroadcaster {
     share_id: String,
     port: u16,
     urls: Vec<String>,
     local_url: String,
     inner: Arc<BroadcasterInner>,
+    quic_server: Option<QuicLiveServer>,
     shutdown_tx: watch::Sender<bool>,
 }
 
@@ -70,13 +74,76 @@ impl LiveHttpBroadcaster {
         let local_addr = listener.local_addr()?;
         let port = local_addr.port();
 
+        let inner = Arc::new(BroadcasterInner {
+            share_id: share_id.clone(),
+            token: token.clone(),
+            header: Mutex::new(None),
+            header_ready: Notify::new(),
+            subscribers: Mutex::new(Vec::new()),
+            next_sub_id: AtomicUsize::new(1),
+            client_count: AtomicUsize::new(0),
+            keyframe_requested,
+        });
+
+        let inner_for_quic = Arc::clone(&inner);
+        let subscriber_factory: LiveSubscriberFactory = Arc::new(move |mut shutdown_rx| {
+            let (tx, rx) = mpsc::channel::<Arc<LiveFrame>>(CLIENT_QUEUE_CAPACITY);
+            let sub_id = inner_for_quic.next_sub_id.fetch_add(1, Ordering::Relaxed) as u64;
+            inner_for_quic.client_count.fetch_add(1, Ordering::Relaxed);
+            if let Ok(mut subs) = inner_for_quic.subscribers.lock() {
+                subs.push(Subscriber { id: sub_id, tx });
+            }
+            inner_for_quic
+                .keyframe_requested
+                .store(true, Ordering::Release);
+            let guard = ClientGuard {
+                sub_id,
+                inner: Arc::clone(&inner_for_quic),
+            };
+            let inner_hdr = Arc::clone(&inner_for_quic);
+            LiveSubscription {
+                header_future: Box::pin(async move {
+                    let hdr = wait_for_header(&inner_hdr, &mut shutdown_rx).await;
+                    if hdr.is_some() {
+                        inner_hdr.keyframe_requested.store(true, Ordering::Release);
+                    }
+                    hdr
+                }),
+                rx,
+                guard: Box::new(guard),
+            }
+        });
+
+        let quic_server = match QuicLiveServer::start(
+            local_addr.ip(),
+            share_id.clone(),
+            token.clone(),
+            subscriber_factory,
+        )
+        .await
+        {
+            Ok(server) => Some(server),
+            Err(err) => {
+                tracing::warn!("failed to start QUIC BBR sidecar for live broadcast (falling back to HTTP only): {err}");
+                None
+            }
+        };
+
+        let decorate = |base: String| -> String {
+            if let Some(ref quic) = quic_server {
+                append_quic_params(&base, quic.port(), quic.cert_sha256_hex())
+            } else {
+                base
+            }
+        };
+
         let query_path = format!("/live/{share_id}.mkv?token={token}&live=1");
-        let local_url = format!("http://127.0.0.1:{port}{query_path}");
+        let local_url = decorate(format!("http://127.0.0.1:{port}{query_path}"));
 
         let mut urls = Vec::new();
         if local_addr.ip().is_unspecified() {
             for ip in ipv4s {
-                let url = format!("http://{ip}:{port}{query_path}");
+                let url = decorate(format!("http://{ip}:{port}{query_path}"));
                 if !urls.contains(&url) {
                     urls.push(url);
                 }
@@ -85,19 +152,8 @@ impl LiveHttpBroadcaster {
                 urls.push(local_url.clone());
             }
         } else {
-            urls.push(format!("http://{}:{port}{query_path}", local_addr.ip()));
+            urls.push(decorate(format!("http://{}:{port}{query_path}", local_addr.ip())));
         }
-
-        let inner = Arc::new(BroadcasterInner {
-            share_id: share_id.clone(),
-            token,
-            header: Mutex::new(None),
-            header_ready: Notify::new(),
-            subscribers: Mutex::new(Vec::new()),
-            next_sub_id: AtomicUsize::new(1),
-            client_count: AtomicUsize::new(0),
-            keyframe_requested,
-        });
 
         let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
         let inner_accept = Arc::clone(&inner);
@@ -135,6 +191,7 @@ impl LiveHttpBroadcaster {
             urls,
             local_url,
             inner,
+            quic_server,
             shutdown_tx,
         })
     }
@@ -166,9 +223,12 @@ impl LiveHttpBroadcaster {
         }
     }
 
-    /// Shut down the HTTP listener and disconnect all active viewers.
+    /// Shut down the HTTP and QUIC listeners and disconnect all active viewers.
     pub fn stop(&self) {
         let _ = self.shutdown_tx.send(true);
+        if let Some(ref quic) = self.quic_server {
+            quic.stop();
+        }
         if let Ok(mut subs) = self.inner.subscribers.lock() {
             subs.clear();
         }
@@ -201,7 +261,10 @@ impl LiveBroadcastSender {
 
     /// Broadcast a muxed Matroska chunk to all connected viewers without blocking the encoder.
     pub fn broadcast(&self, chunk: MkvChunk) {
-        let shared = Arc::new(chunk);
+        let shared = Arc::new(LiveFrame {
+            starts_keyframe_cluster: chunk.starts_keyframe_cluster,
+            bytes: chunk.bytes,
+        });
         if let Ok(mut subs) = self.inner.subscribers.lock() {
             subs.retain(|sub| match sub.tx.try_send(Arc::clone(&shared)) {
                 Ok(()) => true,
@@ -286,7 +349,7 @@ async fn handle_client(
     }
 
     // Subscribe BEFORE waiting for header/IDR so we never miss the triggered keyframe.
-    let (tx, mut rx) = mpsc::channel::<Arc<MkvChunk>>(CLIENT_QUEUE_CAPACITY);
+    let (tx, mut rx) = mpsc::channel::<Arc<LiveFrame>>(CLIENT_QUEUE_CAPACITY);
     let sub_id = inner.next_sub_id.fetch_add(1, Ordering::Relaxed) as u64;
     inner.client_count.fetch_add(1, Ordering::Relaxed);
     {

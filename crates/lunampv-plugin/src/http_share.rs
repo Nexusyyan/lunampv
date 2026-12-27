@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use lunampv_quic::{QuicVodServer, append_quic_params};
 use serde::{Deserialize, Serialize};
 use tokio::fs::File;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt, BufReader};
@@ -23,6 +24,10 @@ const STREAM_BUF_CAPACITY: usize = 64 * 1024;
 pub struct HttpShareInfo {
     pub share_id: String,
     pub port: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quic_port: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cert_sha256: Option<String>,
     pub token: String,
     pub filename: String,
     pub file_size: u64,
@@ -34,6 +39,7 @@ pub struct HttpShareInfo {
 struct ActiveShare {
     plugin_id: String,
     shutdown_tx: watch::Sender<bool>,
+    quic_server: Option<QuicVodServer>,
 }
 
 /// Zero-copy read-only HTTP/1.1 Range media server for Watch Together local file sharing.
@@ -84,11 +90,32 @@ impl HttpShareManager {
         let listener = TcpListener::bind(bind_target).await.map_err(|e| {
             PluginError::Http(format!("failed to bind share listener '{bind_target}': {e}"))
         })?;
-        let port = listener.local_addr()?.port();
+        let local_addr = listener.local_addr()?;
+        let port = local_addr.port();
 
         let share_id = Uuid::new_v4().simple().to_string();
         let token = generate_hex_token_32()?;
         let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
+
+        let quic_server = match QuicVodServer::start(
+            local_addr.ip(),
+            canonical_path.clone(),
+            share_id.clone(),
+            token.clone(),
+            mime_type.clone(),
+        )
+        .await
+        {
+            Ok(server) => Some(server),
+            Err(err) => {
+                tracing::warn!("failed to start QUIC BBR sidecar for VOD share (falling back to HTTP only): {err}");
+                None
+            }
+        };
+        let quic_port = quic_server.as_ref().map(QuicVodServer::port);
+        let cert_sha256 = quic_server
+            .as_ref()
+            .map(|s| s.cert_sha256_hex().to_string());
 
         let pinned_path = Arc::new(canonical_path);
         let expected_path = Arc::new(format!("/stream/{share_id}"));
@@ -134,15 +161,23 @@ impl HttpShareManager {
                 ActiveShare {
                     plugin_id: plugin_id.to_string(),
                     shutdown_tx,
+                    quic_server,
                 },
             );
         }
 
         let ips = enumerate_share_ipv4s();
-        let local_url = format!("http://127.0.0.1:{port}/stream/{share_id}?token={token}");
+        let decorate = |base: String| -> String {
+            if let (Some(qp), Some(fp)) = (quic_port, cert_sha256.as_deref()) {
+                append_quic_params(&base, qp, fp)
+            } else {
+                base
+            }
+        };
+        let local_url = decorate(format!("http://127.0.0.1:{port}/stream/{share_id}?token={token}"));
         let mut urls: Vec<String> = ips
             .into_iter()
-            .map(|ip| format!("http://{ip}:{port}/stream/{share_id}?token={token}"))
+            .map(|ip| decorate(format!("http://{ip}:{port}/stream/{share_id}?token={token}")))
             .collect();
         if urls.is_empty() {
             urls.push(local_url.clone());
@@ -151,6 +186,8 @@ impl HttpShareManager {
         Ok(HttpShareInfo {
             share_id,
             port,
+            quic_port,
+            cert_sha256,
             token,
             filename,
             file_size,
@@ -178,6 +215,9 @@ impl HttpShareManager {
         }
         if let Some(active) = guard.remove(share_id) {
             let _ = active.shutdown_tx.send(true);
+            if let Some(quic) = active.quic_server {
+                quic.stop();
+            }
             return Ok(true);
         }
         Ok(false)
@@ -194,6 +234,9 @@ impl HttpShareManager {
             for id in ids {
                 if let Some(active) = guard.remove(&id) {
                     let _ = active.shutdown_tx.send(true);
+                    if let Some(quic) = active.quic_server {
+                        quic.stop();
+                    }
                 }
             }
         }
@@ -204,6 +247,9 @@ impl HttpShareManager {
         if let Ok(mut guard) = self.shares.lock() {
             for (_, active) in guard.drain() {
                 let _ = active.shutdown_tx.send(true);
+                if let Some(quic) = active.quic_server {
+                    quic.stop();
+                }
             }
         }
     }
@@ -534,6 +580,32 @@ mod tests {
         assert_eq!(info.token.len(), 32);
         assert_eq!(info.file_size, payload.len() as u64);
         assert_eq!(info.mime_type, "video/mp4");
+        assert!(info.quic_port.is_some());
+        assert_eq!(info.cert_sha256.as_deref().map(str::len), Some(64));
+
+        // 0. Verify transparent QUIC BBR local bridge streams exact content from `info.local_url`.
+        let proxy = lunampv_quic::QuicMediaProxyManager::new();
+        let proxied = proxy.prepare_for_url(&info.local_url).await;
+        let proxied_url = match proxied {
+            lunampv_quic::ProxyResolution::ProxiedQuic { local_url, .. } => local_url,
+            other => panic!("expected ProxiedQuic for HttpShareManager URL, got {other:?}"),
+        };
+        let quic_client = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("no_proxy client");
+        let quic_partial = quic_client
+            .get(&proxied_url)
+            .header("Range", "bytes=2048-8191")
+            .send()
+            .await
+            .expect("quic range req");
+        assert_eq!(quic_partial.status(), reqwest::StatusCode::PARTIAL_CONTENT);
+        assert_eq!(
+            quic_partial.bytes().await.expect("quic body").as_ref(),
+            &payload[2048..=8191]
+        );
+        proxy.stop_all();
 
         let client = reqwest::Client::builder()
             .no_proxy()

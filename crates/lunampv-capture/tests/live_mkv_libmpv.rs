@@ -145,9 +145,17 @@ async fn real_libmpv_plays_live_http_mkv_video_and_pcm_audio() {
     mpv.attach_and_init(0, cfg)
         .expect("initialize real headless libmpv");
 
+    // Route through QuicMediaProxyManager just like `commands::mpv_open_url` does in production!
+    let quic_proxy = lunampv_quic::QuicMediaProxyManager::new();
+    let resolution = quic_proxy.prepare_for_url(&live_url).await;
+    let proxied_url = match resolution {
+        lunampv_quic::ProxyResolution::ProxiedQuic { local_url, .. } => local_url,
+        other => panic!("expected ProxiedQuic for LiveHttpBroadcaster URL, got {other:?}"),
+    };
+
     let open_t0 = Instant::now();
-    mpv.open_url(&live_url, &HashMap::new(), None, Some("Live Test"), None)
-        .expect("open live HTTP-MKV URL");
+    mpv.open_url(&proxied_url, &HashMap::new(), None, Some("Live QUIC Test"), None)
+        .expect("open live QUIC-proxied MKV URL");
 
     // Wait up to 4 seconds for real video & audio params to populate.
     let mut ready_ms = None;
@@ -212,6 +220,7 @@ async fn real_libmpv_plays_live_http_mkv_video_and_pcm_audio() {
     );
 
     stop_producer.store(true, Ordering::Release);
+    quic_proxy.stop_all();
     server.stop();
     mpv.shutdown();
     let _ = producer.join();
