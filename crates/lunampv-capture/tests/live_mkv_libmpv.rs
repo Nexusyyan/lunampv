@@ -14,7 +14,9 @@ use lunampv_capture::live_http::LiveHttpBroadcaster;
 use lunampv_capture::macos::cv_buffer::OwnedCvPixelBuffer;
 use lunampv_capture::macos::encoder::VideoToolboxH264Encoder;
 use lunampv_capture::mkv_muxer::LiveMkvMuxer;
-use lunampv_mpv::{MpvController, MpvInitConfig};
+use lunampv_mpv::{MpvController, MpvInitConfig, find_existing_libmpv_path};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
 
 fn make_color_bar_bgra(width: usize, height: usize, frame_idx: usize) -> Vec<u8> {
     let mut buf = vec![0u8; width * height * 4];
@@ -134,6 +136,87 @@ async fn real_libmpv_plays_live_http_mkv_video_and_pcm_audio() {
     // Let producer run ~300 ms first so this test also validates mid-stream join!
     tokio::time::sleep(Duration::from_millis(300)).await;
 
+    // Route through QuicMediaProxyManager just like `commands::mpv_open_url` does in production!
+    let quic_proxy = lunampv_quic::QuicMediaProxyManager::new();
+    let resolution = quic_proxy.prepare_for_url(&live_url).await;
+    let proxied_url = match resolution {
+        lunampv_quic::ProxyResolution::ProxiedQuic { local_url, .. } => local_url,
+        other => panic!("expected ProxiedQuic for LiveHttpBroadcaster URL, got {other:?}"),
+    };
+
+    // Always validate real VideoToolbox H.264 + 48kHz PCM -> LiveMkvMuxer -> QUIC BBR stream bytes
+    // (works even on hosted macOS CI runners where libmpv.2.dylib is not preinstalled).
+    {
+        let stripped = proxied_url
+            .strip_prefix("http://")
+            .expect("proxied http url");
+        let (host_port, req_path) = stripped.split_once('/').expect("url path");
+        let mut conn = TcpStream::connect(host_port)
+            .await
+            .expect("connect local QUIC proxy");
+        let req = format!("GET /{req_path} HTTP/1.1\r\nHost: {host_port}\r\nConnection: close\r\n\r\n");
+        conn.write_all(req.as_bytes()).await.expect("write GET");
+
+        let mut received = Vec::new();
+        let mut buf = [0u8; 8192];
+        let deadline = Instant::now() + Duration::from_secs(4);
+        while received.len() < 4096 && Instant::now() < deadline {
+            let n = tokio::time::timeout(Duration::from_secs(2), conn.read(&mut buf))
+                .await
+                .expect("timed out reading QUIC live MKV stream")
+                .expect("read stream");
+            if n == 0 {
+                break;
+            }
+            received.extend_from_slice(&buf[..n]);
+        }
+        let header_end = received
+            .windows(4)
+            .position(|w| w == b"\r\n\r\n")
+            .expect("HTTP response header terminator");
+        let head_str = String::from_utf8_lossy(&received[..header_end]);
+        assert!(
+            head_str.starts_with("HTTP/1.1 200 OK"),
+            "unexpected live HTTP status: {head_str}"
+        );
+        assert!(
+            head_str.to_ascii_lowercase().contains("video/x-matroska"),
+            "missing video/x-matroska content type: {head_str}"
+        );
+        // Locate EBML header magic (0x1A 0x45 0xDF 0xA3) inside the first chunked body frame.
+        let body = &received[header_end + 4..];
+        assert!(
+            body.windows(4).any(|w| w == [0x1A, 0x45, 0xDF, 0xA3]),
+            "missing EBML magic header in QUIC live MKV stream (got {} body bytes)",
+            body.len()
+        );
+        assert!(
+            body.len() >= 2048,
+            "expected live H.264+PCM clusters over QUIC BBR, got only {} bytes",
+            body.len()
+        );
+    }
+
+    // Confirm QUIC viewer teardown decrements active viewer count cleanly before libmpv joins.
+    for _ in 0..40 {
+        if server.client_count() == 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(server.client_count(), 0, "QUIC probe viewer should disconnect cleanly");
+
+    if find_existing_libmpv_path().is_none() {
+        eprintln!(
+            "[live-mkv-test] verified VideoToolbox + MKV + QUIC BBR stream; skipping libmpv decode check because libmpv.2.dylib is not installed on this runner"
+        );
+        stop_producer.store(true, Ordering::Release);
+        quic_proxy.stop_all();
+        server.stop();
+        let _ = producer.join();
+        return;
+    }
+
     let mpv = MpvController::new();
     // Rely directly on `MpvController::open_url` auto-detecting `?live=1` for low-latency tuning.
     let cfg = MpvInitConfig {
@@ -144,14 +227,6 @@ async fn real_libmpv_plays_live_http_mkv_video_and_pcm_audio() {
     };
     mpv.attach_and_init(0, cfg)
         .expect("initialize real headless libmpv");
-
-    // Route through QuicMediaProxyManager just like `commands::mpv_open_url` does in production!
-    let quic_proxy = lunampv_quic::QuicMediaProxyManager::new();
-    let resolution = quic_proxy.prepare_for_url(&live_url).await;
-    let proxied_url = match resolution {
-        lunampv_quic::ProxyResolution::ProxiedQuic { local_url, .. } => local_url,
-        other => panic!("expected ProxiedQuic for LiveHttpBroadcaster URL, got {other:?}"),
-    };
 
     let open_t0 = Instant::now();
     mpv.open_url(&proxied_url, &HashMap::new(), None, Some("Live QUIC Test"), None)
@@ -203,7 +278,7 @@ async fn real_libmpv_plays_live_http_mkv_video_and_pcm_audio() {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     let pos_before = mpv.telemetry().time_pos;
-    tokio::time::sleep(Duration::from_millis(800)).await;
+    tokio::time::sleep(Duration::from_millis(1000)).await;
     let pos_after = mpv.telemetry().time_pos;
     let stats_after = mpv.get_media_stats().expect("get_media_stats after");
     eprintln!(
