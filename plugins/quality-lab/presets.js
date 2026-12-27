@@ -422,23 +422,61 @@ export function moveChainItem(chain, index, delta) {
   return next;
 }
 
-export function escapeMpvFilterPath(filePath) {
-  if (typeof filePath !== "string") return "";
-  // Normalize Windows backslashes to forward slashes (accepted by libmpv and VapourSynth on Windows)
-  // and escape filter delimiters.
-  return filePath
-    .trim()
-    .replace(/\\/g, "/")
-    .replace(/([:,='"])/g, "\\$1");
+function utf8ByteLength(str) {
+  if (typeof TextEncoder !== "undefined") {
+    return new TextEncoder().encode(str).length;
+  }
+  let bytes = 0;
+  for (let i = 0; i < str.length; ) {
+    const cp = str.codePointAt(i);
+    bytes += cp <= 0x7f ? 1 : cp <= 0x7ff ? 2 : cp <= 0xffff ? 3 : 4;
+    i += cp > 0xffff ? 2 : 1;
+  }
+  return bytes;
 }
 
-function splitVfEntries(vfString) {
-  if (typeof vfString !== "string" || vfString.trim().length === 0) return [];
+function readMpvLengthPrefixed(str, startIdx) {
+  if (str[startIdx] !== "%") return null;
+  const match = /^%(\d+)%/.exec(str.slice(startIdx));
+  if (!match) return null;
+  const targetBytes = Number(match[1]);
+  if (!Number.isFinite(targetBytes) || targetBytes < 0) return null;
+  const bodyStart = startIdx + match[0].length;
+  let pos = bodyStart;
+  let seenBytes = 0;
+  while (pos < str.length && seenBytes < targetBytes) {
+    const cp = str.codePointAt(pos);
+    const charBytes = cp <= 0x7f ? 1 : cp <= 0x7ff ? 2 : cp <= 0xffff ? 3 : 4;
+    if (seenBytes + charBytes > targetBytes) break;
+    seenBytes += charBytes;
+    pos += cp > 0xffff ? 2 : 1;
+  }
+  return {
+    value: str.slice(bodyStart, pos),
+    nextIndex: pos,
+  };
+}
+
+export function escapeMpvFilterPath(filePath) {
+  if (typeof filePath !== "string") return "";
+  // Normalize Windows backslashes to forward slashes (accepted by libmpv and VapourSynth on Windows).
+  // mpv's obj-settings filter parser does not recognize backslash-escaped colons (e.g. C\:/... returns
+  // MPV_ERROR_OPTION_ERROR), so frame paths containing delimiters, quotes, spaces, or '%' with mpv's
+  // native %<utf8-byte-length>% syntax.
+  const normalized = filePath.trim().replace(/\\/g, "/");
+  if (!normalized) return "";
+  if (/[:,='"%\[\]\s]/.test(normalized)) {
+    return `%${utf8ByteLength(normalized)}%${normalized}`;
+  }
+  return normalized;
+}
+
+function splitEscaped(str, delimiter) {
   const parts = [];
   let current = "";
   let escaped = false;
-  for (let i = 0; i < vfString.length; i++) {
-    const ch = vfString[i];
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i];
     if (escaped) {
       current += ch;
       escaped = false;
@@ -449,17 +487,30 @@ function splitVfEntries(vfString) {
       escaped = true;
       continue;
     }
-    if (ch === ",") {
-      const trimmed = current.trim();
-      if (trimmed.length > 0) parts.push(trimmed);
+    if (ch === "%") {
+      const framed = readMpvLengthPrefixed(str, i);
+      if (framed) {
+        current += str.slice(i, framed.nextIndex);
+        i = framed.nextIndex - 1;
+        continue;
+      }
+    }
+    if (ch === delimiter) {
+      parts.push(current);
       current = "";
       continue;
     }
     current += ch;
   }
-  const tail = current.trim();
-  if (tail.length > 0) parts.push(tail);
+  parts.push(current);
   return parts;
+}
+
+function splitVfEntries(vfString) {
+  if (typeof vfString !== "string" || vfString.trim().length === 0) return [];
+  return splitEscaped(vfString, ",")
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
 }
 
 export function stripVapourSynthFilter(currentVf) {
@@ -514,33 +565,6 @@ export function findVpyScriptForMode(mode, discoveredScripts) {
   return fuzzy ? fuzzy.path : null;
 }
 
-function splitEscaped(str, delimiter) {
-  const parts = [];
-  let current = "";
-  let escaped = false;
-  for (let i = 0; i < str.length; i++) {
-    const ch = str[i];
-    if (escaped) {
-      current += ch;
-      escaped = false;
-      continue;
-    }
-    if (ch === "\\") {
-      current += ch;
-      escaped = true;
-      continue;
-    }
-    if (ch === delimiter) {
-      parts.push(current);
-      current = "";
-      continue;
-    }
-    current += ch;
-  }
-  parts.push(current);
-  return parts;
-}
-
 export function extractVapourSynthScript(vfString) {
   const entries = splitVfEntries(vfString);
   const vsEntry = entries.find((item) => /^vapoursynth(?==|$)/i.test(item));
@@ -564,10 +588,15 @@ export function extractVapourSynthScript(vfString) {
   if (!rawPath && params.length > 0 && !params[0].includes("=")) {
     rawPath = params[0].trim();
   }
-  const unescaped = rawPath
-    .replace(/\\([:,='"])/g, "$1")
-    .replace(/^['"]|['"]$/g, "")
-    .trim();
+  const trimmedRaw = rawPath.trim();
+  const framed = readMpvLengthPrefixed(trimmedRaw, 0);
+  const unescaped =
+    framed && framed.nextIndex === trimmedRaw.length
+      ? framed.value.trim()
+      : trimmedRaw
+          .replace(/\\([:,='"])/g, "$1")
+          .replace(/^['"]|['"]$/g, "")
+          .trim();
   return {
     active: true,
     path: unescaped,

@@ -289,13 +289,37 @@ test("VapourSynth VF builder, parser, and origin resolver work across Windows an
   );
   assert.equal(
     vf1,
-    `format=yuv420p,vapoursynth=file=D\\:/Media/vs/mvtools_60.vpy:buffered-frames=4:concurrent-frames=${expectedConcurrent}`,
+    `format=yuv420p,vapoursynth=file=%26%D:/Media/vs/mvtools_60.vpy:buffered-frames=4:concurrent-frames=${expectedConcurrent}`,
   );
 
   const parsedWin = extractVapourSynthScript(vf1);
   assert.equal(parsedWin.active, true);
   assert.equal(parsedWin.path, "D:/Media/vs/mvtools_60.vpy");
   assert.equal(parsedWin.name, "mvtools_60.vpy");
+
+  // Windows path with spaces, comma, and multi-byte UTF-8 segment must frame by UTF-8 byte length
+  // and round-trip cleanly through both splitVfEntries and extractVapourSynthScript.
+  const unicodeWinPath = "D:\\Media\\My \u5c0f\u660e,Lab\\vs\\mvtools_60.vpy";
+  const vfUnicode = buildVapourSynthVf("mvtools-60", unicodeWinPath, "format=yuv420p", {
+    concurrentFrames: 4,
+  });
+  assert.equal(
+    vfUnicode,
+    `format=yuv420p,vapoursynth=file=%40%D:/Media/My \u5c0f\u660e,Lab/vs/mvtools_60.vpy:buffered-frames=4:concurrent-frames=4`,
+  );
+  assert.equal(
+    extractVapourSynthScript(vfUnicode).path,
+    "D:/Media/My \u5c0f\u660e,Lab/vs/mvtools_60.vpy",
+  );
+  assert.equal(stripVapourSynthFilter(vfUnicode), "format=yuv420p");
+
+  // mpv-normalized POSIX length-prefixed path reported back in telemetry must unwrap cleanly.
+  const parsedMpvPosix = extractVapourSynthScript(
+    "vapoursynth=file=%38%/opt/mpv/.config/mpv/vs/mvtools_60.vpy:buffered-frames=4:concurrent-frames=8",
+  );
+  assert.equal(parsedMpvPosix.active, true);
+  assert.equal(parsedMpvPosix.path, "/opt/mpv/.config/mpv/vs/mvtools_60.vpy");
+  assert.equal(parsedMpvPosix.name, "mvtools_60.vpy");
 
   const vf2 = buildVapourSynthVf(
     "mvtools-display",
