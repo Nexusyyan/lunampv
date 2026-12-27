@@ -18,7 +18,10 @@ pub use error::{PluginError, PluginResult};
 pub use fs_shaders::{ALLOWED_LOCAL_EXTENSIONS, LocalFileEntry, expand_tilde_path, list_local_files};
 pub use http_fetch::{HttpFetchRequest, HttpFetchResponse, HttpFetcher};
 pub use http_share::{HttpShareInfo, HttpShareManager, enumerate_share_ipv4s, mime_for_path};
-pub use keychain::{KeychainBackend, MemoryKeychainBackend, OsKeychainBackend, PluginKeychain};
+pub use keychain::{
+    FileKeychainBackend, KEYCHAIN_STORE_MODE_ENV, KeychainBackend, MemoryKeychainBackend,
+    OsKeychainBackend, PluginKeychain, SECRETS_FILENAME, parse_codesign_has_stable_team_identity,
+};
 pub use manifest::{
     PluginCapability, PluginManifest, PluginSlot, SUPPORTED_API_VERSION, resolve_contained_path,
     validate_plugin_id, validate_relative_path,
@@ -43,13 +46,16 @@ pub struct PluginHost {
 }
 
 impl PluginHost {
-    /// Initializes a full production `PluginHost` backed by the native OS keychain.
+    /// Initializes a full production `PluginHost` using the adaptive platform credential store
+    /// (OS Keychain/Credential Manager when TeamID-signed or on Windows; strict `0600` file
+    /// `<data_dir>/secrets.json` with one-time legacy migration on self-signed macOS builds).
     pub fn new(
         bundled_dirs: Vec<PathBuf>,
         data_dir: PathBuf,
         ws_event_sink: Arc<dyn Fn(WsEvent) + Send + Sync>,
     ) -> PluginResult<Self> {
-        Self::with_keychain(bundled_dirs, data_dir, PluginKeychain::new_os(), ws_event_sink)
+        let keychain = PluginKeychain::for_data_dir(&data_dir);
+        Self::with_keychain(bundled_dirs, data_dir, keychain, ws_event_sink)
     }
 
     /// Initializes a `PluginHost` with a caller-supplied keychain backend (e.g. `PluginKeychain::new_memory()`).
