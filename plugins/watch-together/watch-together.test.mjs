@@ -8,6 +8,7 @@ import { activate } from "./index.js";
 import {
   ClockSync,
   EMOJI_GROUPS,
+  LIVE_PRESETS,
   SyncGuard,
   classifyShareUrl,
   computeDriftAction,
@@ -21,6 +22,7 @@ import {
   encodeSync,
   encodeTransferHost,
   generateRoomCode,
+  isLiveStreamUrl,
   isLocalHttpShareUrl,
   normalizeOnlineShareUrl,
   normalizeReactionEmoji,
@@ -49,6 +51,7 @@ test("watch-together manifest and bilingual locales are valid with 100% key pari
     "mpv",
     "ws",
     "http-range-share",
+    "screen-capture",
     "storage",
   ]);
   assert.ok(fs.existsSync(path.join(PLUGIN_DIR, manifest.entry)));
@@ -278,7 +281,15 @@ test("wire message encoders and decoder match lunampv-relay JSON protocol", () =
   assert.equal(normalizeOnlineShareUrl("https://youtu.be/dQw4w9WgXcQ").kind, "youtube");
   assert.equal(normalizeOnlineShareUrl("file:///tmp/demo.mp4").ok, false);
   assert.equal(isLocalHttpShareUrl("http://192.0.2.10:50000/stream/abc?token=xyz"), true);
+  assert.equal(isLocalHttpShareUrl("http://192.0.2.10:52100/live/abc.mkv?token=xyz&live=1"), true);
   assert.equal(isLocalHttpShareUrl("https://www.bilibili.com/video/BV1oSUyz4EJN"), false);
+
+  assert.equal(isLiveStreamUrl("http://192.0.2.10:52100/live/abc.mkv?token=xyz&live=1"), true);
+  assert.equal(isLiveStreamUrl("http://192.0.2.15:8080/live/screen.mkv"), true);
+  assert.equal(isLiveStreamUrl("http://192.0.2.10:50000/stream/abc?token=xyz"), false);
+  assert.equal(isLiveStreamUrl("https://www.bilibili.com/video/BV1oSUyz4EJN"), false);
+  assert.equal(LIVE_PRESETS.length, 3);
+  assert.equal(LIVE_PRESETS[0].id, "hd60");
 
   assert.equal(
     JSON.parse(encodeSetStream({ streamUrl: "http://10.0.0.2:8000/s", mediaTitle: "Clip" })).type,

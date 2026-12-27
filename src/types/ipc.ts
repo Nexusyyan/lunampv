@@ -227,6 +227,7 @@ export type PluginCapability =
   | "mpv"
   | "ws"
   | "http-range-share"
+  | "screen-capture"
   | "keychain"
   | "subprocess"
   | "storage"
@@ -308,6 +309,50 @@ export interface HttpShareInfo {
   mime_type: string;
   urls: string[];
   local_url: string;
+}
+
+export type CaptureSourceKind = "window" | "display";
+export type CaptureAudioMode = "process" | "system" | "none";
+
+export interface CaptureSource {
+  id: string;
+  kind: CaptureSourceKind;
+  title: string;
+  app_name: string;
+  pid: number;
+  width: number;
+  height: number;
+  is_primary: boolean;
+}
+
+export interface LiveShareConfig {
+  source_id: string;
+  max_height?: number;
+  fps?: number;
+  bitrate_kbps?: number;
+  audio_mode?: CaptureAudioMode;
+  bind_addr?: string | null;
+}
+
+export interface LiveShareStatus {
+  share_id: string;
+  plugin_id: string;
+  source_id: string;
+  source_kind: CaptureSourceKind;
+  source_title: string;
+  app_name: string;
+  urls: string[];
+  local_url: string;
+  port: number;
+  width: number;
+  height: number;
+  fps: number;
+  bitrate_kbps: number;
+  encoder: string;
+  audio_mode: CaptureAudioMode;
+  clients: number;
+  frames_encoded: number;
+  started_at_ms: number;
 }
 
 export interface HttpFetchRequest {

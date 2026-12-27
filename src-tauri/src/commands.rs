@@ -5,6 +5,7 @@ use crate::deeplink::OpenMediaPayload;
 use crate::platform::{self, GlassRect};
 use crate::tray::{self, TrayStateStore, TraySyncState};
 use crate::AppState;
+use lunampv_capture::{CaptureSource, LiveShareConfig, LiveShareStatus};
 use lunampv_core::{AppSettings, HistoryEntry, PlaylistState, SettingsPatch};
 use lunampv_mpv::{
     BenchmarkReport, ChapterInfo, MpvInitConfig, MpvInitInfo, MpvMediaStats, MpvTelemetry,
@@ -724,6 +725,11 @@ pub fn plugin_set_enabled(
         .plugins
         .set_enabled(&plugin_id, enabled)
         .map_err(|e| e.to_string())?;
+    if !enabled {
+        app.state::<AppState>()
+            .capture
+            .stop_all_for_plugin(&plugin_id);
+    }
     tracing::info!(
         target: "audit",
         source = "gui",
@@ -782,6 +788,9 @@ pub fn plugin_install_from_path(
 
 #[tauri::command]
 pub fn plugin_uninstall(plugin_id: String, app: AppHandle) -> Result<(), String> {
+    app.state::<AppState>()
+        .capture
+        .stop_all_for_plugin(&plugin_id);
     app.state::<AppState>()
         .plugins
         .uninstall(&plugin_id)
@@ -902,6 +911,100 @@ pub fn plugin_http_share_stop(
         .plugins
         .http_share_stop(&plugin_id, &share_id)
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn plugin_capture_list_sources(
+    plugin_id: String,
+    app: AppHandle,
+) -> Result<Vec<CaptureSource>, String> {
+    let state = app.state::<AppState>();
+    state
+        .plugins
+        .require_capability(&plugin_id, PluginCapability::ScreenCapture)
+        .map_err(|e| e.to_string())?;
+    let capture = Arc::clone(&state.capture);
+    tauri::async_runtime::spawn_blocking(move || {
+        capture.list_sources().map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("plugin_capture_list_sources join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn plugin_capture_start_live(
+    plugin_id: String,
+    config: LiveShareConfig,
+    app: AppHandle,
+) -> Result<LiveShareStatus, String> {
+    let state = app.state::<AppState>();
+    state
+        .plugins
+        .require_capability(&plugin_id, PluginCapability::ScreenCapture)
+        .map_err(|e| e.to_string())?;
+    let capture = Arc::clone(&state.capture);
+    let ipv4s: Vec<String> = lunampv_plugin::enumerate_share_ipv4s()
+        .into_iter()
+        .map(|ip| ip.to_string())
+        .collect();
+    let status = capture
+        .start_live(&plugin_id, config, ipv4s)
+        .await
+        .map_err(|e| e.to_string())?;
+    tracing::info!(
+        target: "audit",
+        source = "gui",
+        action = "start_live_capture",
+        object_id = %status.share_id,
+        plugin_id = %plugin_id,
+        source_id = %status.source_id,
+        "started live window/screen broadcast"
+    );
+    Ok(status)
+}
+
+#[tauri::command]
+pub async fn plugin_capture_stop_live(
+    plugin_id: String,
+    share_id: Option<String>,
+    app: AppHandle,
+) -> Result<bool, String> {
+    let state = app.state::<AppState>();
+    state
+        .plugins
+        .require_capability(&plugin_id, PluginCapability::ScreenCapture)
+        .map_err(|e| e.to_string())?;
+    let capture = Arc::clone(&state.capture);
+    let pid = plugin_id.clone();
+    let sid = share_id.clone();
+    let stopped = tauri::async_runtime::spawn_blocking(move || {
+        capture.stop_live(&pid, sid.as_deref())
+    })
+    .await
+    .map_err(|e| format!("plugin_capture_stop_live join error: {e}"))?;
+    if stopped {
+        tracing::info!(
+            target: "audit",
+            source = "gui",
+            action = "stop_live_capture",
+            plugin_id = %plugin_id,
+            "stopped live window/screen broadcast"
+        );
+    }
+    Ok(stopped)
+}
+
+#[tauri::command]
+pub async fn plugin_capture_status(
+    plugin_id: String,
+    app: AppHandle,
+) -> Result<Option<LiveShareStatus>, String> {
+    let state = app.state::<AppState>();
+    state
+        .plugins
+        .require_capability(&plugin_id, PluginCapability::ScreenCapture)
+        .map_err(|e| e.to_string())?;
+    Ok(state.capture.status(Some(&plugin_id)))
 }
 
 #[tauri::command]

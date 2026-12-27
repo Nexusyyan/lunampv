@@ -166,6 +166,12 @@ impl LunaMcp {
     ) -> Result<CallToolResult, McpError> {
         wrap(self.core.list_quality_shaders(&req))
     }
+
+    /// List shareable local application windows and displays for Watch Together live broadcast.
+    #[tool(annotations(read_only_hint = true))]
+    async fn list_capture_sources(&self) -> Result<CallToolResult, McpError> {
+        wrap(self.core.list_capture_sources())
+    }
 }
 
 #[tool_handler(router = self.tool_router)]

@@ -78,6 +78,9 @@ enum Cmd {
     /// Quality Lab inspection commands.
     #[command(subcommand)]
     QualityLab(QualityLabCmd),
+    /// Native screen/window live capture inspection commands.
+    #[command(subcommand)]
+    Capture(CaptureCmd),
     #[cfg(feature = "mcp")]
     /// Serve the official rmcp stdio MCP server (stdout is reserved for JSON-RPC frames).
     Mcp {
@@ -127,6 +130,12 @@ enum PluginsCmd {
 enum QualityLabCmd {
     /// List local GLSL shaders and VapourSynth scripts.
     Shaders(QualityShadersArgs),
+}
+
+#[derive(Subcommand)]
+enum CaptureCmd {
+    /// List currently shareable local windows and displays.
+    Sources,
 }
 
 /// Filters out macOS LaunchServices `-psn_*` process serial arguments before clap parsing.
@@ -179,6 +188,7 @@ fn attach_parent_console_if_needed(raw_args: &[OsString]) {
                 | "playlist"
                 | "plugins"
                 | "quality-lab"
+                | "capture"
                 | "mcp"
                 | "--help"
                 | "-h"
@@ -295,6 +305,7 @@ pub fn run_entrypoint() -> ExitCode {
         Cmd::QualityLab(QualityLabCmd::Shaders(req)) => {
             emit(cli.json, core.list_quality_shaders(&req))
         }
+        Cmd::Capture(CaptureCmd::Sources) => emit(cli.json, core.list_capture_sources()),
         #[cfg(feature = "mcp")]
         Cmd::Mcp {
             print_config: false,

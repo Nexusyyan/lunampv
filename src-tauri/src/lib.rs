@@ -17,6 +17,7 @@ use agent_core::{RuntimeStatusSnapshot, remove_runtime_status, write_instance_lo
 use chrono::Utc;
 use cli::GuiLaunchOptions;
 use deeplink::OpenMediaPayload;
+use lunampv_capture::LiveCaptureManager;
 use lunampv_core::{
     AppSettings, CoreStore, MAX_WINDOW_HEIGHT, MAX_WINDOW_WIDTH, MIN_WINDOW_HEIGHT,
     MIN_WINDOW_WIDTH, SettingsPatch, resolve_data_dir_with_profile,
@@ -69,6 +70,7 @@ pub struct AppState {
     pub store: Arc<CoreStore>,
     pub mpv: Arc<MpvController>,
     pub plugins: Arc<PluginHost>,
+    pub capture: Arc<LiveCaptureManager>,
     pub thumbnails: Arc<ThumbnailExtractor>,
     pub updater: Arc<Updater>,
     pub wid: i64,
@@ -701,6 +703,7 @@ pub fn run_gui(opts: GuiLaunchOptions) {
                 store,
                 mpv: Arc::new(MpvController::new()),
                 plugins,
+                capture: Arc::new(LiveCaptureManager::new()),
                 thumbnails: Arc::new(ThumbnailExtractor::default()),
                 updater,
                 wid: overlay.wid,
@@ -793,6 +796,7 @@ pub fn run_gui(opts: GuiLaunchOptions) {
                 }
                 WindowEvent::Destroyed => {
                     let state = window.app_handle().state::<AppState>();
+                    state.capture.stop_all();
                     if state.mpv.is_initialized() {
                         let mpv = Arc::clone(&state.mpv);
                         let _ = std::thread::Builder::new()
@@ -860,6 +864,10 @@ pub fn run_gui(opts: GuiLaunchOptions) {
             commands::plugin_subprocess_run,
             commands::plugin_http_share_start,
             commands::plugin_http_share_stop,
+            commands::plugin_capture_list_sources,
+            commands::plugin_capture_start_live,
+            commands::plugin_capture_stop_live,
+            commands::plugin_capture_status,
             commands::plugin_ws_connect,
             commands::plugin_ws_send,
             commands::plugin_ws_close,
@@ -897,6 +905,7 @@ pub fn run_gui(opts: GuiLaunchOptions) {
                     persist_main_window_and_playback_state(app_handle);
                 }
                 remove_runtime_status(state.store.data_dir());
+                state.capture.stop_all();
                 state.plugins.ws.close_all();
                 platform::cleanup_overlay();
                 // On macOS, NSApplication terminate: invokes applicationWillTerminate: -> RunEvent::Exit

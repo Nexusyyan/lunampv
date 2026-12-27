@@ -154,8 +154,33 @@ export function normalizeOnlineShareUrl(raw) {
   }
 }
 
+export const LIVE_PRESETS = Object.freeze([
+  Object.freeze({ id: "hd60", labelKey: "live.presetHd60", maxHeight: 1080, fps: 60, bitrateKbps: 12000 }),
+  Object.freeze({ id: "hd30", labelKey: "live.presetHd30", maxHeight: 1080, fps: 30, bitrateKbps: 8000 }),
+  Object.freeze({ id: "native60", labelKey: "live.presetNative60", maxHeight: 0, fps: 60, bitrateKbps: 16000 }),
+]);
+
+export function isLiveStreamUrl(url) {
+  if (typeof url !== "string" || !url) return false;
+  try {
+    const parsed = new URL(url.trim());
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return false;
+    }
+    const liveParam = (parsed.searchParams.get("live") || "").toLowerCase();
+    if (liveParam === "1" || liveParam === "true") {
+      return true;
+    }
+    const pathLower = parsed.pathname.toLowerCase();
+    return pathLower.includes("/live/") && pathLower.endsWith(".mkv");
+  } catch {
+    return false;
+  }
+}
+
 export function isLocalHttpShareUrl(url) {
   if (typeof url !== "string" || !url) return false;
+  if (isLiveStreamUrl(url)) return true;
   try {
     const parsed = new URL(url);
     return parsed.pathname.includes("/stream/") && parsed.searchParams.has("token");

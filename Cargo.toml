@@ -4,6 +4,7 @@ members = [
     "crates/lunampv-core",
     "crates/lunampv-mpv",
     "crates/lunampv-plugin",
+    "crates/lunampv-capture",
     "crates/lunampv-updater",
     "crates/lunampv-relay",
     "src-tauri",
@@ -39,6 +40,7 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 lunampv-core = { path = "crates/lunampv-core" }
 lunampv-mpv = { path = "crates/lunampv-mpv" }
 lunampv-plugin = { path = "crates/lunampv-plugin" }
+lunampv-capture = { path = "crates/lunampv-capture" }
 lunampv-updater = { path = "crates/lunampv-updater" }
 
 [profile.release]

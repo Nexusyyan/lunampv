@@ -206,6 +206,7 @@
   "settings.plugins.cap.mpv": "播放器控制",
   "settings.plugins.cap.ws": "WebSocket",
   "settings.plugins.cap.http-range-share": "局域网流共享",
+  "settings.plugins.cap.screen-capture": "窗口与屏幕采集",
   "settings.plugins.cap.keychain": "系统钥匙串",
   "settings.plugins.cap.subprocess": "白名单命令行",
   "settings.plugins.cap.storage": "本地配置存储",

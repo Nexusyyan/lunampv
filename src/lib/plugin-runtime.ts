@@ -571,6 +571,7 @@ export class PluginRuntime {
       this.wsCloseHandlers.delete(key);
       void ipc.pluginWsClose(pluginId, connId).catch(() => {});
     }
+    void ipc.pluginCaptureStopLive(pluginId).catch(() => {});
     for (const url of handle.blobUrls) {
       try {
         URL.revokeObjectURL(url);
@@ -769,6 +770,25 @@ export class PluginRuntime {
       },
     });
 
+    const captureApi = Object.freeze({
+      listSources: async () => {
+        requireCapability("screen-capture");
+        return ipc.pluginCaptureListSources(pluginId);
+      },
+      startLive: async (config: Parameters<typeof ipc.pluginCaptureStartLive>[1]) => {
+        requireCapability("screen-capture");
+        return ipc.pluginCaptureStartLive(pluginId, config);
+      },
+      stopLive: async (shareId?: string) => {
+        requireCapability("screen-capture");
+        return ipc.pluginCaptureStopLive(pluginId, shareId);
+      },
+      getStatus: async () => {
+        requireCapability("screen-capture");
+        return ipc.pluginCaptureStatus(pluginId);
+      },
+    });
+
     const wsApi = Object.freeze({
       connect: async (urlOrConnId: string, maybeUrl?: string): Promise<string> => {
         requireCapability("ws");
@@ -953,6 +973,7 @@ export class PluginRuntime {
       keychain: keychainApi,
       subprocess: subprocessApi,
       httpShare: httpShareApi,
+      capture: captureApi,
       ws: wsApi,
       httpFetch: httpFetchApi,
       fs: fsApi,

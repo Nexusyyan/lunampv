@@ -4,6 +4,7 @@ import {
   ClockSync,
   DEFAULT_RELAY_PLACEHOLDER,
   EMOJI_GROUPS,
+  LIVE_PRESETS,
   QUICK_REACTION_EMOJIS,
   SyncGuard,
   classifyShareUrl,
@@ -18,6 +19,7 @@ import {
   encodeSync,
   encodeTransferHost,
   generateRoomCode,
+  isLiveStreamUrl,
   isLocalHttpShareUrl,
   normalizeOnlineShareUrl,
   normalizeReactionEmoji,
@@ -55,6 +57,12 @@ const CLOCK_SVG =
 
 const PLAY_SVG =
   '<svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M4.5 3.2 12.6 8l-8.1 4.8V3.2Z"/></svg>';
+
+const MONITOR_SVG =
+  '<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.8" y="2.5" width="12.4" height="8.5" rx="1.6"/><path d="M5.5 13.5h5M8 11v2.5"/></svg>';
+
+const STOP_SVG =
+  '<svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" rx="1.8"/></svg>';
 
 const PLUGIN_CSS = `
 .wt-root {
@@ -782,6 +790,190 @@ const PLUGIN_CSS = `
   justify-content: space-between;
   gap: 10px;
 }
+.wt-live-panel {
+  width: 100%;
+  max-width: 620px;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 18px;
+  border-radius: 14px;
+  background: var(--wt-input-bg);
+  border: 1px solid var(--wt-card-border);
+}
+.wt-live-panel .wt-list {
+  max-height: 196px;
+}
+.wt-live-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--wt-card-bg);
+  border: 1px solid var(--wt-card-border);
+}
+.wt-live-tab {
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--wt-text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.wt-live-tab[data-active="true"] {
+  background: var(--wt-accent);
+  color: var(--wt-on-accent);
+  font-weight: 600;
+}
+.wt-live-sources {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 204px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding-right: 2px;
+}
+.wt-live-source-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--wt-card-border);
+  background: var(--wt-card-bg);
+  color: var(--wt-text);
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+.wt-live-source-item:hover {
+  border-color: var(--wt-accent);
+}
+.wt-live-source-item[data-selected="true"] {
+  border-color: var(--wt-accent);
+  box-shadow: 0 0 0 2px var(--wt-focus-ring);
+}
+.wt-live-source-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.wt-live-source-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--wt-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wt-live-source-sub {
+  font-size: 11px;
+  color: var(--wt-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wt-live-source-res {
+  font-family: var(--font-telemetry, ui-monospace, monospace);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--wt-text-muted);
+  flex-shrink: 0;
+}
+.wt-select {
+  width: 100%;
+  height: 34px;
+  box-sizing: border-box;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--wt-input-border);
+  background: var(--wt-card-bg);
+  color: var(--wt-text);
+  font-size: 12.5px;
+}
+.wt-select:focus {
+  outline: none;
+  border-color: var(--wt-accent);
+  box-shadow: 0 0 0 3px var(--wt-focus-ring);
+}
+.wt-live-tip {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--wt-text-muted);
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--wt-card-bg);
+  border: 1px dashed var(--wt-card-border);
+}
+.wt-live-error {
+  font-size: 12px;
+  line-height: 1.45;
+  color: #f87171;
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: rgba(239, 68, 68, 0.1);
+  border: 1px solid rgba(239, 68, 68, 0.28);
+}
+.wt-root[data-theme="light"] .wt-live-error {
+  color: #b91c1c;
+  background: rgba(239, 68, 68, 0.08);
+  border-color: rgba(220, 38, 38, 0.26);
+}
+.wt-live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  background: rgba(239, 68, 68, 0.16);
+  color: #fca5a5;
+  border: 1px solid rgba(239, 68, 68, 0.34);
+}
+.wt-root[data-theme="light"] .wt-live-pill {
+  background: rgba(220, 38, 38, 0.1);
+  color: #b91c1c;
+  border-color: rgba(220, 38, 38, 0.28);
+}
+.wt-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #ef4444;
+  flex-shrink: 0;
+}
+.wt-live-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.wt-live-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--wt-card-bg);
+  border: 1px solid var(--wt-card-border);
+  font-family: var(--font-telemetry, ui-monospace, monospace);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--wt-text-sub);
+}
 .wt-ws-recent {
   display: flex;
   flex-direction: column;
@@ -1146,6 +1338,17 @@ export function activate(ctx) {
     chatDraft: "",
     recentHistory: [],
     workspaceUrlOpen: false,
+    workspaceLiveOpen: false,
+    liveSources: [],
+    liveSourcesLoading: false,
+    liveSourcesError: "",
+    liveTab: "window",
+    selectedSourceId: "",
+    livePresetId: "hd60",
+    liveAudioMode: "process",
+    liveStarting: false,
+    activeLive: null,
+    selectedLiveUrl: "",
     emojiPickerOpen: false,
     emojiMode: "reaction", // "reaction" | "chat"
     emojiGroupId: "popular",
@@ -1169,6 +1372,7 @@ export function activate(ctx) {
 
   let pingTimer = null;
   let heartbeatTimer = null;
+  let liveStatusTimer = null;
   let unsubWsMsg = null;
   let unsubWsClose = null;
   let overlayContainer = null;
@@ -1320,6 +1524,192 @@ export function activate(ctx) {
       clearInterval(heartbeatTimer);
       heartbeatTimer = null;
     }
+    if (liveStatusTimer !== null) {
+      clearInterval(liveStatusTimer);
+      liveStatusTimer = null;
+    }
+  }
+
+  function clearLiveStatusTimer() {
+    if (liveStatusTimer !== null) {
+      clearInterval(liveStatusTimer);
+      liveStatusTimer = null;
+    }
+  }
+
+  function audioModeBadgeLabel(mode) {
+    if (mode === "process") return tr("live.audioBadgeProcess");
+    if (mode === "system") return tr("live.audioBadgeSystem");
+    return tr("live.audioBadgeNone");
+  }
+
+  async function refreshCaptureSources() {
+    if (!ctx.capture || typeof ctx.capture.listSources !== "function") {
+      state.liveSources = [];
+      state.liveSourcesError = tr("live.unsupported");
+      notifyUI();
+      return;
+    }
+    state.liveSourcesLoading = true;
+    state.liveSourcesError = "";
+    notifyUI();
+    try {
+      const list = await ctx.capture.listSources();
+      state.liveSources = Array.isArray(list) ? list : [];
+      const tabItems = state.liveSources.filter((s) => s.kind === state.liveTab);
+      if (tabItems.length === 0 && state.liveSources.length > 0) {
+        state.liveTab = state.liveSources[0].kind === "display" ? "display" : "window";
+      }
+      const visible = state.liveSources.filter((s) => s.kind === state.liveTab);
+      if (!visible.some((s) => s.id === state.selectedSourceId)) {
+        state.selectedSourceId = visible[0] ? visible[0].id : "";
+      }
+    } catch (err) {
+      state.liveSources = [];
+      state.liveSourcesError = String((err && err.message) || err || "Failed to list sources");
+    } finally {
+      state.liveSourcesLoading = false;
+      notifyUI();
+    }
+  }
+
+  async function stopLiveCapture(silent = false) {
+    clearLiveStatusTimer();
+    const active = state.activeLive;
+    if (!active) return;
+    state.activeLive = null;
+    state.selectedLiveUrl = "";
+    if (isLiveStreamUrl(state.broadcastedStreamUrl)) {
+      state.broadcastedStreamUrl = "";
+    }
+    if (ctx.capture && typeof ctx.capture.stopLive === "function") {
+      try {
+        await ctx.capture.stopLive(active.share_id);
+      } catch {
+        // Ignore stop errors on already-closed sessions.
+      }
+    }
+    if (state.status === "connected" && state.isHost) {
+      await wsSend(encodeSetStream({ streamUrl: "", mediaTitle: "" }));
+    }
+    if (!silent && ctx.ui && ctx.ui.showToast) {
+      ctx.ui.showToast(tr("live.stoppedToast"), "info");
+    }
+    notifyUI();
+  }
+
+  async function startLiveCapture() {
+    if (!ctx.capture || typeof ctx.capture.startLive !== "function") {
+      if (ctx.ui && ctx.ui.showToast) {
+        ctx.ui.showToast(tr("live.unsupported"), "warning");
+      }
+      return;
+    }
+    if (!state.selectedSourceId) {
+      if (ctx.ui && ctx.ui.showToast) {
+        ctx.ui.showToast(tr("live.selectSourceFirst"), "warning");
+      }
+      return;
+    }
+
+    state.liveStarting = true;
+    state.liveSourcesError = "";
+    notifyUI();
+
+    try {
+      // Release any previous local file share before starting hardware live capture.
+      if (state.activeShare) {
+        await stopLocalShare();
+      }
+      const preset =
+        LIVE_PRESETS.find((p) => p.id === state.livePresetId) || LIVE_PRESETS[0];
+      const info = await ctx.capture.startLive({
+        source_id: state.selectedSourceId,
+        max_height: preset.maxHeight,
+        fps: preset.fps,
+        bitrate_kbps: preset.bitrateKbps,
+        audio_mode: state.liveAudioMode,
+      });
+
+      const allUrls = Array.isArray(info.urls) ? [...info.urls] : [];
+      if (info.local_url && !allUrls.includes(info.local_url)) {
+        allUrls.push(info.local_url);
+      }
+      state.activeLive = { ...info, allUrls };
+      state.workspaceLiveOpen = false;
+      const preferredMatch = state.preferredShareHost
+        ? allUrls.find((u) => classifyShareUrl(u).host === state.preferredShareHost)
+        : "";
+      state.selectedLiveUrl = preferredMatch || pickPreferredShareUrl(allUrls, "overlay");
+
+      if (state.status === "connected" && state.isHost && state.selectedLiveUrl) {
+        state.broadcastedStreamUrl = state.selectedLiveUrl;
+        const liveTitle = `[LIVE] ${info.source_title || info.app_name || "Screen"}`;
+        await wsSend(
+          encodeSetStream({
+            streamUrl: state.selectedLiveUrl,
+            mediaTitle: liveTitle,
+          }),
+        );
+      }
+
+      clearLiveStatusTimer();
+      liveStatusTimer = setInterval(() => {
+        if (!state.activeLive || !ctx.capture || typeof ctx.capture.getStatus !== "function") {
+          clearLiveStatusTimer();
+          return;
+        }
+        void ctx.capture
+          .getStatus()
+          .then((fresh) => {
+            if (!fresh) {
+              if (state.activeLive) {
+                void stopLiveCapture(true);
+              }
+              return;
+            }
+            const prevClients = state.activeLive ? state.activeLive.clients : -1;
+            const prevUrls = state.activeLive ? state.activeLive.allUrls : [];
+            state.activeLive = { ...fresh, allUrls: prevUrls };
+            if (prevClients !== fresh.clients) {
+              notifyUI();
+            }
+          })
+          .catch(() => {});
+      }, 3000);
+
+      if (ctx.ui && ctx.ui.showToast) {
+        ctx.ui.showToast(
+          tr("live.startedToast", { title: info.source_title || info.app_name || "Screen" }),
+          "success",
+        );
+      }
+    } catch (err) {
+      state.liveSourcesError = String((err && err.message) || err || "Failed to start broadcast");
+      if (ctx.ui && ctx.ui.showToast) {
+        ctx.ui.showToast(state.liveSourcesError, "error");
+      }
+    } finally {
+      state.liveStarting = false;
+      notifyUI();
+    }
+  }
+
+  async function rebroadcastLiveUrl() {
+    if (!state.activeLive || !state.selectedLiveUrl || state.status !== "connected" || !state.isHost) {
+      return;
+    }
+    state.broadcastedStreamUrl = state.selectedLiveUrl;
+    const liveTitle = `[LIVE] ${state.activeLive.source_title || state.activeLive.app_name || "Screen"}`;
+    await wsSend(
+      encodeSetStream({
+        streamUrl: state.selectedLiveUrl,
+        mediaTitle: liveTitle,
+      }),
+    );
+    if (ctx.ui && ctx.ui.showToast) {
+      ctx.ui.showToast(tr("share.broadcasted"), "success");
+    }
   }
 
   function pickDanmakuLane(holdMs) {
@@ -1464,6 +1854,9 @@ export function activate(ctx) {
 
   async function applyRemotePlayback(remoteState) {
     if (state.isHost || !ctx.mpv || !remoteState) return;
+    if (isLiveStreamUrl(state.remoteStreamUrl) || isLiveStreamUrl(state.telemetry.path)) {
+      return;
+    }
     state.lastRemoteSync = remoteState;
     const now = Date.now();
     const action = computeDriftAction({
@@ -1538,8 +1931,10 @@ export function activate(ctx) {
     }
     if (!force && state.lastLoadedRemoteUrl === cleanUrl) return;
 
+    const isLive = isLiveStreamUrl(cleanUrl);
     const onlineCheck = normalizeOnlineShareUrl(cleanUrl);
     const isResolvableOnline =
+      !isLive &&
       onlineCheck.ok &&
       !isLocalHttpShareUrl(onlineCheck.url) &&
       (onlineCheck.kind === "bilibili" || onlineCheck.kind === "youtube");
@@ -1561,11 +1956,11 @@ export function activate(ctx) {
         ctx.ui.showToast(tr("share.loaded"), "success");
       }
 
-      // Re-align guest to the latest host timeline once online resolution finishes.
-      if (!state.isHost && state.lastRemoteSync) {
+      // Re-align guest to the latest host timeline once online resolution finishes (VOD only).
+      if (!isLive && !state.isHost && state.lastRemoteSync) {
         const syncTimer = setTimeout(() => {
           activeTimers.delete(syncTimer);
-          if (!state.isHost && state.lastRemoteSync) {
+          if (!state.isHost && state.lastRemoteSync && !isLiveStreamUrl(state.remoteStreamUrl)) {
             void applyRemotePlayback(state.lastRemoteSync);
           }
         }, 650);
@@ -1597,6 +1992,10 @@ export function activate(ctx) {
         ctx.ui.showToast(tr("toast.invalidOnlineUrl"), "warning");
       }
       return;
+    }
+
+    if (state.activeLive) {
+      await stopLiveCapture(true);
     }
 
     const title = explicitTitle || check.url;
@@ -1829,6 +2228,7 @@ export function activate(ctx) {
     }
     if (!silent) {
       void stopLocalShare();
+      void stopLiveCapture(true);
       if (ctx.ui && typeof ctx.ui.closeWorkspace === "function") {
         ctx.ui.closeWorkspace();
       }
@@ -1888,7 +2288,13 @@ export function activate(ctx) {
       }, 10000);
 
       heartbeatTimer = setInterval(() => {
-        if (state.status === "connected" && state.isHost && !state.telemetry.paused) {
+        if (
+          state.status === "connected" &&
+          state.isHost &&
+          !state.activeLive &&
+          !isLiveStreamUrl(state.broadcastedStreamUrl) &&
+          !state.telemetry.paused
+        ) {
           void wsSend(
             encodeSync({
               action: "state",
@@ -1922,6 +2328,9 @@ export function activate(ctx) {
     }
     if (!ctx.httpShare || typeof ctx.httpShare.start !== "function") return;
     try {
+      if (state.activeLive) {
+        await stopLiveCapture(true);
+      }
       if (state.activeShare && state.activeShare.share_id) {
         await ctx.httpShare.stop(state.activeShare.share_id);
       }
@@ -1971,6 +2380,7 @@ export function activate(ctx) {
       state.status !== "connected" ||
       !state.isHost ||
       !state.autoShareOnSwitch ||
+      state.activeLive ||
       autoShareInFlight
     ) {
       return;
@@ -2145,48 +2555,365 @@ export function activate(ctx) {
         }
       });
 
-      const heroChildren = [
-        el("div", { className: "wt-ws-icon-tile", innerHTML: FILM_SVG }),
-        el("h2", { className: "wt-ws-hero-title", textContent: tr("room.hostHeroTitle") }),
-        el("p", { className: "wt-ws-hero-desc", textContent: tr("room.hostHeroDesc") }),
-        el("div", { className: "wt-ws-actions" }, [
-          el(
-            "button",
-            {
-              type: "button",
-              className: "wt-btn wt-btn-primary wt-btn-cta",
-              onClick: () => {
-                void pickAndScreenLocalFile();
-              },
-            },
-            [
-              el("span", { innerHTML: FOLDER_SVG }),
-              el("span", { textContent: tr("room.openLocalFile") }),
-            ],
-          ),
-          el(
-            "button",
-            {
-              type: "button",
-              className: "wt-btn wt-btn-cta",
-              onClick: () => {
-                state.workspaceUrlOpen = !state.workspaceUrlOpen;
-                notifyUI();
-                if (state.workspaceUrlOpen) {
-                  const inp = container.querySelector('[data-wt-focus="ws-online-url"]');
-                  if (inp && typeof inp.focus === "function") inp.focus();
-                }
-              },
-            },
-            [
-              el("span", { innerHTML: LINK_SVG }),
-              el("span", { textContent: tr("room.openOnlineUrl") }),
-            ],
-          ),
-        ]),
-      ];
+      const buildLivePickerPanel = () => {
+        const filtered = state.liveSources.filter((s) => s.kind === state.liveTab);
+        const tabWinCount = state.liveSources.filter((s) => s.kind === "window").length;
+        const tabDispCount = state.liveSources.filter((s) => s.kind === "display").length;
 
-      if (showUrlInput) {
+        const sourceList = el("div", { className: "wt-live-sources" });
+        if (state.liveSourcesLoading) {
+          sourceList.appendChild(
+            el("div", { className: "wt-muted", textContent: tr("live.loading") }),
+          );
+        } else if (filtered.length === 0) {
+          sourceList.appendChild(
+            el("div", {
+              className: "wt-muted",
+              textContent:
+                state.liveTab === "display"
+                  ? tr("live.emptyDisplays")
+                  : tr("live.emptyWindows"),
+            }),
+          );
+        } else {
+          for (const src of filtered) {
+            sourceList.appendChild(
+              el(
+                "button",
+                {
+                  type: "button",
+                  className: "wt-live-source-item",
+                  "data-selected": state.selectedSourceId === src.id ? "true" : "false",
+                  onClick: () => {
+                    state.selectedSourceId = src.id;
+                    notifyUI();
+                  },
+                },
+                [
+                  el("div", { className: "wt-live-source-main" }, [
+                    el("span", {
+                      className: "wt-live-source-title",
+                      title: src.title,
+                      textContent: src.title,
+                    }),
+                    el("span", {
+                      className: "wt-live-source-sub",
+                      textContent: src.app_name || src.kind,
+                    }),
+                  ]),
+                  el("span", {
+                    className: "wt-live-source-res",
+                    textContent: `${src.width}x${src.height}`,
+                  }),
+                ],
+              ),
+            );
+          }
+        }
+
+        const presetSelect = el(
+          "select",
+          {
+            className: "wt-select",
+            onChange: (e) => {
+              state.livePresetId = e.target.value;
+            },
+          },
+          LIVE_PRESETS.map((p) => {
+            const opt = el("option", { value: p.id, textContent: tr(p.labelKey) });
+            if (p.id === state.livePresetId) opt.selected = true;
+            return opt;
+          }),
+        );
+
+        const audioOptions = [
+          { value: "process", label: tr("live.audioProcess") },
+          { value: "system", label: tr("live.audioSystem") },
+          { value: "none", label: tr("live.audioNone") },
+        ];
+        const audioSelect = el(
+          "select",
+          {
+            className: "wt-select",
+            onChange: (e) => {
+              state.liveAudioMode = e.target.value;
+            },
+          },
+          audioOptions.map((a) => {
+            const opt = el("option", { value: a.value, textContent: a.label });
+            if (a.value === state.liveAudioMode) opt.selected = true;
+            return opt;
+          }),
+        );
+
+        return el("div", { className: "wt-live-panel", "data-testid": "wt-live-picker" }, [
+          el("div", { className: "wt-row-between" }, [
+            el("h3", { className: "wt-title", textContent: tr("live.pickerTitle") }),
+            el("div", { className: "wt-row" }, [
+              el(
+                "button",
+                {
+                  type: "button",
+                  className: "wt-btn wt-btn-sm",
+                  onClick: () => {
+                    void refreshCaptureSources();
+                  },
+                },
+                [
+                  el("span", { innerHTML: REFRESH_SVG }),
+                  el("span", { textContent: tr("live.refresh") }),
+                ],
+              ),
+              el("button", {
+                type: "button",
+                className: "wt-btn wt-btn-sm",
+                textContent: tr("live.closePicker"),
+                onClick: () => {
+                  state.workspaceLiveOpen = false;
+                  notifyUI();
+                },
+              }),
+            ]),
+          ]),
+          el("div", { className: "wt-live-tabs", role: "tablist" }, [
+            el("button", {
+              type: "button",
+              className: "wt-live-tab",
+              role: "tab",
+              "data-active": state.liveTab === "window" ? "true" : "false",
+              textContent: `${tr("live.tabWindows")} (${tabWinCount})`,
+              onClick: () => {
+                state.liveTab = "window";
+                const first = state.liveSources.find((s) => s.kind === "window");
+                if (first) state.selectedSourceId = first.id;
+                notifyUI();
+              },
+            }),
+            el("button", {
+              type: "button",
+              className: "wt-live-tab",
+              role: "tab",
+              "data-active": state.liveTab === "display" ? "true" : "false",
+              textContent: `${tr("live.tabDisplays")} (${tabDispCount})`,
+              onClick: () => {
+                state.liveTab = "display";
+                const first = state.liveSources.find((s) => s.kind === "display");
+                if (first) state.selectedSourceId = first.id;
+                notifyUI();
+              },
+            }),
+          ]),
+          state.liveSourcesError
+            ? el("div", { className: "wt-live-error", textContent: state.liveSourcesError })
+            : null,
+          sourceList,
+          el("div", { className: "wt-grid-2" }, [
+            el("label", { className: "wt-field" }, [
+              el("span", { className: "wt-label", textContent: tr("live.presetLabel") }),
+              presetSelect,
+            ]),
+            el("label", { className: "wt-field" }, [
+              el("span", { className: "wt-label", textContent: tr("live.audioLabel") }),
+              audioSelect,
+            ]),
+          ]),
+          el("div", { className: "wt-live-tip", textContent: tr("live.drmTip") }),
+          el("div", { className: "wt-row-between" }, [
+            el("span", { className: "wt-muted" }),
+            el(
+              "button",
+              {
+                type: "button",
+                className: "wt-btn wt-btn-primary",
+                disabled: state.liveStarting || !state.selectedSourceId ? "disabled" : null,
+                onClick: () => {
+                  void startLiveCapture();
+                },
+              },
+              [
+                el("span", { innerHTML: RADIO_SVG }),
+                el("span", {
+                  textContent: state.liveStarting
+                    ? tr("live.startingBtn")
+                    : tr("live.startBtn"),
+                }),
+              ],
+            ),
+          ]),
+        ]);
+      };
+
+      const buildActiveLiveCard = () => {
+        const live = state.activeLive;
+        const urls = (live && live.allUrls) || [];
+        const nicList =
+          urls.length > 1
+            ? el(
+                "div",
+                { className: "wt-list" },
+                urls.map((url) => {
+                  const cls = classifyShareUrl(url);
+                  return el(
+                    "button",
+                    {
+                      type: "button",
+                      className: "wt-url-choice",
+                      "data-selected": state.selectedLiveUrl === url ? "true" : "false",
+                      onClick: () => {
+                        state.selectedLiveUrl = url;
+                        state.preferredShareHost = cls.host || "";
+                        void savePrefs();
+                        notifyUI();
+                      },
+                    },
+                    [
+                      el("span", {
+                        className: "wt-label",
+                        textContent: `${cls.label} (${cls.host})`,
+                      }),
+                      el("span", { className: "wt-url-text", textContent: url }),
+                    ],
+                  );
+                }),
+              )
+            : null;
+
+        return el("div", { className: "wt-live-panel", "data-testid": "wt-live-active" }, [
+          el("div", { className: "wt-row-between" }, [
+            el("span", { className: "wt-live-pill" }, [
+              el("span", { className: "wt-live-dot" }),
+              el("span", { textContent: tr("live.badge") }),
+            ]),
+            el("span", {
+              className: "wt-live-chip",
+              textContent: tr("live.viewersCount", { count: live.clients || 0 }),
+            }),
+          ]),
+          el("h3", {
+            className: "wt-ws-hero-title",
+            style: "font-size:16px;",
+            textContent: `${tr("live.activeTitle")}: ${live.source_title || live.app_name}`,
+          }),
+          el("div", { className: "wt-live-meta-row" }, [
+            el("span", {
+              className: "wt-live-chip",
+              textContent: `${live.width}x${live.height} ${live.fps}fps`,
+            }),
+            el("span", {
+              className: "wt-live-chip",
+              textContent: `${(live.bitrate_kbps / 1000).toFixed(0)} Mbps`,
+            }),
+            el("span", { className: "wt-live-chip", textContent: live.encoder }),
+            el("span", {
+              className: "wt-live-chip",
+              textContent: audioModeBadgeLabel(live.audio_mode),
+            }),
+          ]),
+          el("div", { className: "wt-muted", textContent: tr("live.hostLocalHint") }),
+          nicList,
+          el("div", { className: "wt-row", style: "flex-wrap:wrap;" }, [
+            el("button", {
+              type: "button",
+              className: "wt-btn wt-btn-primary",
+              textContent: tr("live.rebroadcastBtn"),
+              onClick: () => {
+                void rebroadcastLiveUrl();
+              },
+            }),
+            el("button", {
+              type: "button",
+              className: "wt-btn",
+              textContent: tr("live.switchSourceBtn"),
+              onClick: () => {
+                state.workspaceLiveOpen = true;
+                void refreshCaptureSources();
+                notifyUI();
+              },
+            }),
+            el(
+              "button",
+              {
+                type: "button",
+                className: "wt-btn wt-btn-danger",
+                onClick: () => {
+                  void stopLiveCapture(false);
+                },
+              },
+              [
+                el("span", { innerHTML: STOP_SVG }),
+                el("span", { textContent: tr("live.stopBtn") }),
+              ],
+            ),
+          ]),
+        ]);
+      };
+
+      const heroChildren = state.workspaceLiveOpen
+        ? [buildLivePickerPanel()]
+        : state.activeLive
+          ? [buildActiveLiveCard()]
+          : [
+              el("div", { className: "wt-ws-icon-tile", innerHTML: FILM_SVG }),
+              el("h2", { className: "wt-ws-hero-title", textContent: tr("room.hostHeroTitle") }),
+              el("p", { className: "wt-ws-hero-desc", textContent: tr("room.hostHeroDesc") }),
+              el("div", { className: "wt-ws-actions" }, [
+                el(
+                  "button",
+                  {
+                    type: "button",
+                    className: "wt-btn wt-btn-primary wt-btn-cta",
+                    onClick: () => {
+                      void pickAndScreenLocalFile();
+                    },
+                  },
+                  [
+                    el("span", { innerHTML: FOLDER_SVG }),
+                    el("span", { textContent: tr("room.openLocalFile") }),
+                  ],
+                ),
+                el(
+                  "button",
+                  {
+                    type: "button",
+                    className: "wt-btn wt-btn-cta",
+                    onClick: () => {
+                      state.workspaceUrlOpen = !state.workspaceUrlOpen;
+                      notifyUI();
+                      if (state.workspaceUrlOpen) {
+                        const inp = container.querySelector('[data-wt-focus="ws-online-url"]');
+                        if (inp && typeof inp.focus === "function") inp.focus();
+                      }
+                    },
+                  },
+                  [
+                    el("span", { innerHTML: LINK_SVG }),
+                    el("span", { textContent: tr("room.openOnlineUrl") }),
+                  ],
+                ),
+                ctx.capture
+                  ? el(
+                      "button",
+                      {
+                        type: "button",
+                        className: "wt-btn wt-btn-cta",
+                        "data-testid": "wt-open-live-picker",
+                        onClick: () => {
+                          state.workspaceLiveOpen = true;
+                          state.workspaceUrlOpen = false;
+                          void refreshCaptureSources();
+                          notifyUI();
+                        },
+                      },
+                      [
+                        el("span", { innerHTML: MONITOR_SVG }),
+                        el("span", { textContent: tr("room.shareScreen") }),
+                      ],
+                    )
+                  : null,
+              ]),
+            ];
+
+      if (!state.workspaceLiveOpen && !state.activeLive && showUrlInput) {
         heroChildren.push(
           el("div", { className: "wt-ws-url-form" }, [
             onlineInput,
@@ -2200,24 +2927,26 @@ export function activate(ctx) {
         );
       }
 
-      heroChildren.push(
-        el("div", { className: "wt-ws-hero-foot" }, [
-          el("label", { className: "wt-switch-row", style: "flex:1;" }, [
-            el("span", { textContent: tr("field.autoShareOnSwitch") }),
-            el("input", {
-              type: "checkbox",
-              role: "switch",
-              className: "wt-switch",
-              checked: state.autoShareOnSwitch,
-              onChange: (e) => {
-                state.autoShareOnSwitch = Boolean(e.target.checked);
-                void savePrefs();
-                notifyUI();
-              },
-            }),
+      if (!state.workspaceLiveOpen && !state.activeLive) {
+        heroChildren.push(
+          el("div", { className: "wt-ws-hero-foot" }, [
+            el("label", { className: "wt-switch-row", style: "flex:1;" }, [
+              el("span", { textContent: tr("field.autoShareOnSwitch") }),
+              el("input", {
+                type: "checkbox",
+                role: "switch",
+                className: "wt-switch",
+                checked: state.autoShareOnSwitch,
+                onChange: (e) => {
+                  state.autoShareOnSwitch = Boolean(e.target.checked);
+                  void savePrefs();
+                  notifyUI();
+                },
+              }),
+            ]),
           ]),
-        ]),
-      );
+        );
+      }
 
       stageCol.appendChild(el("section", { className: "wt-ws-hero" }, heroChildren));
 
@@ -2295,13 +3024,21 @@ export function activate(ctx) {
     } else {
       const hostMember = state.members.find((m) => m.is_host);
       const hostName = (hostMember && hostMember.nickname) || tr("room.guestHostFallback");
+      const remoteIsLive = isLiveStreamUrl(state.remoteStreamUrl);
 
       const guestChildren = [
-        el("div", { className: "wt-ws-icon-tile", innerHTML: FILM_SVG }),
+        remoteIsLive
+          ? el("span", { className: "wt-live-pill" }, [
+              el("span", { className: "wt-live-dot" }),
+              el("span", { textContent: tr("live.badge") }),
+            ])
+          : el("div", { className: "wt-ws-icon-tile", innerHTML: FILM_SVG }),
         el("h2", {
           className: "wt-ws-hero-title",
           textContent: state.remoteStreamUrl
-            ? tr("room.guestNowScreening")
+            ? remoteIsLive
+              ? tr("live.activeTitle")
+              : tr("room.guestNowScreening")
             : tr("room.guestWaitingTitle", { host: hostName }),
         }),
         el("p", {
@@ -2326,7 +3063,11 @@ export function activate(ctx) {
               },
               [
                 el("span", { innerHTML: PLAY_SVG }),
-                el("span", { textContent: tr("room.guestReturnPlayback") }),
+                el("span", {
+                  textContent: remoteIsLive
+                    ? tr("live.guestJoinBtn")
+                    : tr("room.guestReturnPlayback"),
+                }),
               ],
             ),
           ]),
@@ -2814,7 +3555,60 @@ export function activate(ctx) {
       const hasLocalFile = Boolean(
         state.telemetry.path && !/^https?:\/\//i.test(state.telemetry.path),
       );
-      if (state.activeShare) {
+      if (state.activeLive) {
+        shareCard.appendChild(el("div", { className: "wt-divider" }));
+        shareCard.appendChild(
+          el("div", { className: "wt-row-between" }, [
+            el("span", { className: "wt-live-pill" }, [
+              el("span", { className: "wt-live-dot" }),
+              el("span", { textContent: tr("live.badge") }),
+            ]),
+            el("span", {
+              className: "wt-live-chip",
+              textContent: tr("live.viewersCount", { count: state.activeLive.clients || 0 }),
+            }),
+          ]),
+        );
+        shareCard.appendChild(
+          el("div", {
+            className: "wt-online-title",
+            title: state.activeLive.source_title,
+            textContent: state.activeLive.source_title || state.activeLive.app_name,
+          }),
+        );
+        shareCard.appendChild(
+          el("div", { className: "wt-live-meta-row" }, [
+            el("span", {
+              className: "wt-live-chip",
+              textContent: `${state.activeLive.width}x${state.activeLive.height} ${state.activeLive.fps}fps`,
+            }),
+            el("span", {
+              className: "wt-live-chip",
+              textContent: audioModeBadgeLabel(state.activeLive.audio_mode),
+            }),
+          ]),
+        );
+        shareCard.appendChild(
+          el("div", { className: "wt-row" }, [
+            el("button", {
+              type: "button",
+              className: "wt-btn wt-btn-primary",
+              textContent: tr("live.rebroadcastBtn"),
+              onClick: () => {
+                void rebroadcastLiveUrl();
+              },
+            }),
+            el("button", {
+              type: "button",
+              className: "wt-btn wt-btn-danger",
+              textContent: tr("live.stopBtn"),
+              onClick: () => {
+                void stopLiveCapture(false);
+              },
+            }),
+          ]),
+        );
+      } else if (state.activeShare) {
         shareCard.appendChild(el("div", { className: "wt-divider" }));
         shareCard.appendChild(
           el("div", {
@@ -2918,21 +3712,57 @@ export function activate(ctx) {
           ]),
         );
       }
+      if (!state.activeLive && ctx.capture) {
+        shareCard.appendChild(el("div", { className: "wt-divider" }));
+        shareCard.appendChild(
+          el(
+            "button",
+            {
+              type: "button",
+              className: "wt-btn",
+              onClick: () => {
+                state.workspaceLiveOpen = true;
+                state.workspaceUrlOpen = false;
+                void refreshCaptureSources();
+                if (ctx.ui && typeof ctx.ui.openWorkspace === "function") {
+                  ctx.ui.openWorkspace("watch-together-inspector");
+                }
+                notifyUI();
+              },
+            },
+            [
+              el("span", { innerHTML: MONITOR_SVG }),
+              el("span", { textContent: tr("room.shareScreen") }),
+            ],
+          ),
+        );
+      }
     } else {
       if (state.remoteStreamUrl) {
+        const remoteIsLive = isLiveStreamUrl(state.remoteStreamUrl);
         shareCard.appendChild(
           el("div", { className: "wt-online-banner" }, [
+            remoteIsLive
+              ? el("span", { className: "wt-live-pill", style: "align-self:flex-start;" }, [
+                  el("span", { className: "wt-live-dot" }),
+                  el("span", { textContent: tr("live.badge") }),
+                ])
+              : null,
             el("div", {
               className: "wt-online-title",
               title: state.remoteStreamUrl,
-              textContent: tr("share.remoteReady", {
-                title: state.remoteMediaTitle || state.remoteStreamUrl,
-              }),
+              textContent: remoteIsLive
+                ? tr("live.guestLiveBanner", {
+                    title: state.remoteMediaTitle || state.remoteStreamUrl,
+                  })
+                : tr("share.remoteReady", {
+                    title: state.remoteMediaTitle || state.remoteStreamUrl,
+                  }),
             }),
             el("button", {
               type: "button",
               className: "wt-btn wt-btn-primary",
-              textContent: tr("btn.loadShared"),
+              textContent: remoteIsLive ? tr("live.guestJoinBtn") : tr("btn.loadShared"),
               onClick: () => {
                 void loadSharedStream(state.remoteStreamUrl, state.remoteMediaTitle, true);
               },
@@ -3168,20 +3998,22 @@ export function activate(ctx) {
                 void maybeAutoShareCurrentMedia();
               }
             }
-            const change = syncGuard.detectLocalChange(sample, Date.now());
-            if (change) {
-              void wsSend(
-                encodeSync({
-                  action: change.action,
-                  position: change.position,
-                  paused: change.paused,
-                  rate: change.rate,
-                  sentAtMs: Date.now(),
-                  mediaTitle: sample.mediaTitle,
-                  streamUrl:
-                    state.broadcastedStreamUrl || state.selectedShareUrl || undefined,
-                }),
-              );
+            if (!state.activeLive && !isLiveStreamUrl(state.broadcastedStreamUrl)) {
+              const change = syncGuard.detectLocalChange(sample, Date.now());
+              if (change) {
+                void wsSend(
+                  encodeSync({
+                    action: change.action,
+                    position: change.position,
+                    paused: change.paused,
+                    rate: change.rate,
+                    sentAtMs: Date.now(),
+                    mediaTitle: sample.mediaTitle,
+                    streamUrl:
+                      state.broadcastedStreamUrl || state.selectedShareUrl || undefined,
+                  }),
+                );
+              }
             }
           }
         })
@@ -3299,6 +4131,7 @@ export function activate(ctx) {
     if (typeof unsubTelemetry === "function") unsubTelemetry();
     if (typeof unsubLocale === "function") unsubLocale();
     void stopLocalShare();
+    void stopLiveCapture(true);
     void disconnect(true);
     removeStyle();
   };

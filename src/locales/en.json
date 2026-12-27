@@ -206,6 +206,7 @@
   "settings.plugins.cap.mpv": "Player control",
   "settings.plugins.cap.ws": "WebSocket",
   "settings.plugins.cap.http-range-share": "LAN media share",
+  "settings.plugins.cap.screen-capture": "Window & screen capture",
   "settings.plugins.cap.keychain": "OS Keychain",
   "settings.plugins.cap.subprocess": "Allowlisted CLI",
   "settings.plugins.cap.storage": "Local storage",

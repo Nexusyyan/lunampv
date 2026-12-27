@@ -25,6 +25,7 @@ dirs.workspace = true
 lunampv-core.workspace = true
 lunampv-mpv.workspace = true
 lunampv-plugin.workspace = true
+lunampv-capture.workspace = true
 lunampv-updater.workspace = true
 rmcp = { workspace = true, optional = true }
 schemars.workspace = true

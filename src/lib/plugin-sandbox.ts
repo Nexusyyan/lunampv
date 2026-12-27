@@ -155,6 +155,13 @@ export const SANDBOX_BOOTSTRAP_SCRIPT = `
       stop: (shareId) => callRpc("httpShare.stop", [shareId]),
     });
 
+    const capture = Object.freeze({
+      listSources: () => callRpc("capture.listSources", []),
+      startLive: (config) => callRpc("capture.startLive", [config]),
+      stopLive: (shareId) => callRpc("capture.stopLive", [shareId]),
+      getStatus: () => callRpc("capture.getStatus", []),
+    });
+
     const ws = Object.freeze({
       connect: (a, b) => callRpc("ws.connect", [a, b]),
       send: (connId, payload) => callRpc("ws.send", [connId, payload]),
@@ -238,6 +245,7 @@ export const SANDBOX_BOOTSTRAP_SCRIPT = `
       keychain,
       subprocess,
       httpShare,
+      capture,
       ws,
       httpFetch,
       fs,
@@ -355,7 +363,7 @@ export const SANDBOX_BOOTSTRAP_SCRIPT = `
 `;
 
 // Pinned SHA-256 digest of SANDBOX_BOOTSTRAP_SCRIPT (must match src-tauri/tauri.conf.json CSP).
-export const SANDBOX_BOOTSTRAP_SHA256 = "sha256-pzaQ24wM0856K3oWIRAs/adTH2xdgvn0ypB/e9M8VkE=";
+export const SANDBOX_BOOTSTRAP_SHA256 = "sha256-kap8dEDTto9DyNmX6GREIuzYzNeaxi0qOVZY1wnhlJ4=";
 
 export const ISOLATED_GLOBALS_REGISTRY_SYMBOL = Symbol.for("lunampv.plugin.isolatedGlobals");
 
@@ -783,6 +791,21 @@ export class SandboxedPluginHost {
         return this.ctx.httpShare.start(args[0] as string, args[1] as string | undefined);
       case "httpShare.stop":
         return this.ctx.httpShare.stop(args[0] as string);
+      case "capture.listSources":
+        return this.ctx.capture ? this.ctx.capture.listSources() : [];
+      case "capture.startLive":
+        if (!this.ctx.capture) {
+          throw new Error("Screen capture API is unavailable");
+        }
+        return this.ctx.capture.startLive(
+          args[0] as Parameters<NonNullable<LunaPluginContext["capture"]>["startLive"]>[0]
+        );
+      case "capture.stopLive":
+        return this.ctx.capture
+          ? this.ctx.capture.stopLive(args[0] as string | undefined)
+          : false;
+      case "capture.getStatus":
+        return this.ctx.capture ? this.ctx.capture.getStatus() : null;
       case "ws.connect": {
         const connId = await this.ctx.ws.connect(
           args[0] as string,

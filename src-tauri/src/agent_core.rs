@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use chrono::Utc;
+use lunampv_capture::{CaptureError, LiveCaptureManager};
 use lunampv_core::playlist::PlaylistItem;
 use lunampv_core::{
     AppSettings, CoreStore, PlaylistState, SettingsPatch, resolve_data_dir_with_profile,
@@ -484,6 +485,29 @@ impl AgentCore {
             "hint": "Download lunampv-relay from GitHub Releases or build with `cargo build --release -p lunampv-relay`.",
         }));
 
+        let capture_cap = LiveCaptureManager::new().capability_status();
+        let capture_ok = capture_cap.supported && capture_cap.screen_recording_granted != Some(false);
+        let capture_detail = format!(
+            "platform={}, supported={}, permission={}, process_audio={}",
+            capture_cap.platform,
+            capture_cap.supported,
+            match capture_cap.screen_recording_granted {
+                Some(true) => "granted",
+                Some(false) => "not_granted",
+                None => "unknown",
+            },
+            capture_cap.process_audio_supported
+        );
+        checks.push(json!({
+            "id": "screen_capture",
+            "ok": capture_ok,
+            "required": false,
+            "detail": capture_detail,
+            "hint": capture_cap.hint.unwrap_or_else(|| {
+                "Native window/screen live broadcast is ready for Watch Together.".to_string()
+            }),
+        }));
+
         let healthy = checks
             .iter()
             .filter(|c| c["required"] == true)
@@ -569,6 +593,7 @@ impl AgentCore {
                 "binary_available": find_relay_binary().is_some(),
                 "default_bind": "0.0.0.0:8787",
             },
+            "capture": LiveCaptureManager::new().capability_status(),
         }))
     }
 
@@ -1130,6 +1155,28 @@ impl AgentCore {
             "count": files.len(),
             "files": files,
         }))
+    }
+
+    pub fn list_capture_sources(&self) -> AppResult {
+        let mgr = LiveCaptureManager::new();
+        let capability = mgr.capability_status();
+        match mgr.list_sources() {
+            Ok(sources) => Ok(json!({
+                "capability": capability,
+                "count": sources.len(),
+                "sources": sources,
+            })),
+            Err(CaptureError::PermissionDenied(msg)) => Err(AppError::new(
+                "CAPTURE_PERMISSION_DENIED",
+                msg,
+                "Grant Screen & System Audio Recording permission to LunaMPV in OS privacy settings.",
+            )),
+            Err(err) => Err(AppError::new(
+                "CAPTURE_SOURCES_FAILED",
+                err.to_string(),
+                "Run `lunampv doctor --json` to inspect platform screen capture readiness.",
+            )),
+        }
     }
 }
 

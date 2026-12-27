@@ -32,6 +32,8 @@ pub struct PluginPersistedState {
     pub enabled: bool,
     #[serde(default)]
     pub granted_capabilities: Vec<PluginCapability>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub revoked_capabilities: Vec<PluginCapability>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -244,13 +246,31 @@ impl PluginManager {
         for (id, plugin) in &discovered {
             match state.plugins.get_mut(id) {
                 Some(entry) => {
-                    // Drop any granted capability no longer declared in the manifest.
-                    let before = entry.granted_capabilities.len();
+                    // Drop any granted/revoked capability no longer declared in the manifest.
+                    let before_granted = entry.granted_capabilities.len();
+                    let before_revoked = entry.revoked_capabilities.len();
                     entry
                         .granted_capabilities
                         .retain(|c| plugin.manifest.capabilities.contains(c));
-                    if entry.granted_capabilities.len() != before {
+                    entry
+                        .revoked_capabilities
+                        .retain(|c| plugin.manifest.capabilities.contains(c));
+                    if entry.granted_capabilities.len() != before_granted
+                        || entry.revoked_capabilities.len() != before_revoked
+                    {
                         state_dirty = true;
+                    }
+                    // Auto-grant newly introduced first-party built-in capabilities on upgrade,
+                    // while strictly honoring any capability the user explicitly revoked.
+                    if plugin.origin == PluginOrigin::Builtin {
+                        for cap in &plugin.manifest.capabilities {
+                            if !entry.granted_capabilities.contains(cap)
+                                && !entry.revoked_capabilities.contains(cap)
+                            {
+                                entry.granted_capabilities.push(*cap);
+                                state_dirty = true;
+                            }
+                        }
                     }
                 }
                 None => {
@@ -263,6 +283,7 @@ impl PluginManager {
                         PluginPersistedState {
                             enabled: true,
                             granted_capabilities: granted,
+                            revoked_capabilities: Vec::new(),
                         },
                     );
                     state_dirty = true;
@@ -339,6 +360,7 @@ impl PluginManager {
             .or_insert_with(|| PluginPersistedState {
                 enabled,
                 granted_capabilities: Vec::new(),
+                revoked_capabilities: Vec::new(),
             });
         entry.enabled = enabled;
         self.save_state_file(&guard.state)?;
@@ -379,6 +401,14 @@ impl PluginManager {
             }
         }
 
+        let revoked: Vec<PluginCapability> = plugin
+            .manifest
+            .capabilities
+            .iter()
+            .copied()
+            .filter(|c| !deduped.contains(c))
+            .collect();
+
         let entry = guard
             .state
             .plugins
@@ -386,8 +416,10 @@ impl PluginManager {
             .or_insert_with(|| PluginPersistedState {
                 enabled: true,
                 granted_capabilities: Vec::new(),
+                revoked_capabilities: Vec::new(),
             });
         entry.granted_capabilities = deduped;
+        entry.revoked_capabilities = revoked;
         self.save_state_file(&guard.state)?;
 
         Ok(build_plugin_info(
@@ -485,6 +517,7 @@ impl PluginManager {
                     PluginPersistedState {
                         enabled: true,
                         granted_capabilities: Vec::new(),
+                        revoked_capabilities: Vec::new(),
                     },
                 );
                 self.save_state_file(&guard.state)?;
@@ -1151,5 +1184,69 @@ mod tests {
         let err = mgr.install_from_path(&zip_path).expect_err("must fail");
         assert!(matches!(err, PluginError::PathViolation(_)));
         assert!(!tmp.path().join("escape.txt").exists());
+    }
+
+    #[test]
+    fn auto_grants_new_builtin_capability_on_upgrade_and_preserves_revocation() {
+        let tmp = TempDir::new().expect("tempdir");
+        let bundled = tmp.path().join("bundled");
+        let plugin_dir = bundled.join("watch-together");
+        let data = tmp.path().join("data");
+        std::fs::create_dir_all(&plugin_dir).expect("mkdir plugin");
+        std::fs::create_dir_all(&data).expect("mkdir data");
+        std::fs::write(plugin_dir.join("index.js"), "export function activate() {}").expect("js");
+        std::fs::write(
+            plugin_dir.join("plugin.json"),
+            r#"{
+                "id": "watch-together",
+                "name": "Watch Together",
+                "version": "0.1.0",
+                "apiVersion": "1.0",
+                "entry": "index.js",
+                "slots": ["inspector-tab"],
+                "capabilities": ["mpv", "ws", "http-range-share", "screen-capture", "storage"]
+            }"#,
+        )
+        .expect("manifest");
+
+        // Simulate legacy plugins-state.json written before `screen-capture` existed.
+        std::fs::write(
+            data.join(STATE_FILE_NAME),
+            r#"{
+                "version": 1,
+                "plugins": {
+                    "watch-together": {
+                        "enabled": true,
+                        "granted_capabilities": ["mpv", "ws", "http-range-share", "storage"]
+                    }
+                }
+            }"#,
+        )
+        .expect("legacy state");
+
+        let mgr = PluginManager::new(vec![bundled.clone()], data.clone()).expect("init");
+        assert!(
+            mgr.require_capability("watch-together", PluginCapability::ScreenCapture)
+                .is_ok(),
+            "upgraded built-in plugin must auto-grant newly declared capability"
+        );
+
+        // Explicit user revocation must persist across refresh/restart.
+        mgr.set_capabilities(
+            "watch-together",
+            vec![
+                PluginCapability::Mpv,
+                PluginCapability::Ws,
+                PluginCapability::HttpRangeShare,
+                PluginCapability::Storage,
+            ],
+        )
+        .expect("revoke screen-capture");
+        mgr.refresh().expect("refresh after revoke");
+        assert!(
+            mgr.require_capability("watch-together", PluginCapability::ScreenCapture)
+                .is_err(),
+            "explicitly revoked built-in capability must remain revoked after refresh"
+        );
     }
 }

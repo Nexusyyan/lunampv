@@ -4,11 +4,14 @@ import { basenameFromPath, formatTimecode } from "./format";
 import type {
   AppSettings,
   BenchmarkReport,
+  CaptureSource,
   ChapterInfo,
   HistoryEntry,
   HttpFetchRequest,
   HttpFetchResponse,
   HttpShareInfo,
+  LiveShareConfig,
+  LiveShareStatus,
   LocalFileEntry,
   MpvInitInfo,
   MpvMediaStats,
@@ -154,6 +157,7 @@ interface PreviewStore {
   keychain: Map<string, string>;
   fullscreen: boolean;
   trayState: TraySyncState;
+  liveCapture: LiveShareStatus | null;
   lastTickMs: number;
   listeners: Map<string, Set<(payload: unknown) => void>>;
 }
@@ -327,6 +331,7 @@ function createInitialPreviewStore(): PreviewStore {
       locale: paramLang === "zh-CN" ? "zh-CN" : "en",
       warning: false,
     },
+    liveCapture: null,
     lastTickMs: Date.now(),
     listeners: new Map(),
   };
@@ -491,8 +496,8 @@ export function activate(ctx) {
     api_version: "1.0",
     entry: "index.js",
     slots: ["inspector-tab", "empty-state-action", "hud-overlay", "settings-tab"],
-    capabilities: ["mpv", "ws", "http-range-share", "storage"],
-    granted_capabilities: ["mpv", "ws", "http-range-share", "storage"],
+    capabilities: ["mpv", "ws", "http-range-share", "screen-capture", "storage"],
+    granted_capabilities: ["mpv", "ws", "http-range-share", "screen-capture", "storage"],
     enabled: true,
     builtin: true,
     root_dir: "plugins/watch-together",
@@ -1417,6 +1422,108 @@ export const ipc = {
     if (isTauriRuntime()) {
       await invoke("plugin_http_share_stop", { pluginId, shareId });
     }
+  },
+
+  async pluginCaptureListSources(pluginId: string): Promise<CaptureSource[]> {
+    if (isTauriRuntime()) {
+      return invoke<CaptureSource[]>("plugin_capture_list_sources", { pluginId });
+    }
+    return [
+      {
+        id: "window:1001",
+        kind: "window",
+        title: "Tencent Video - Google Chrome",
+        app_name: "Google Chrome",
+        pid: 4201,
+        width: 1920,
+        height: 1080,
+        is_primary: false,
+      },
+      {
+        id: "window:1002",
+        kind: "window",
+        title: "iQIYI Cinema - Microsoft Edge",
+        app_name: "Microsoft Edge",
+        pid: 4388,
+        width: 1720,
+        height: 968,
+        is_primary: false,
+      },
+      {
+        id: "display:0",
+        kind: "display",
+        title: "Primary Display",
+        app_name: "Display",
+        pid: 0,
+        width: 2560,
+        height: 1440,
+        is_primary: true,
+      },
+    ];
+  },
+
+  async pluginCaptureStartLive(
+    pluginId: string,
+    config: LiveShareConfig
+  ): Promise<LiveShareStatus> {
+    if (isTauriRuntime()) {
+      return invoke<LiveShareStatus>("plugin_capture_start_live", { pluginId, config });
+    }
+    const sources = await ipc.pluginCaptureListSources(pluginId);
+    const chosen = sources.find((s) => s.id === config.source_id) ?? sources[0];
+    const maxH = config.max_height === 0 ? chosen.height : config.max_height ?? 1080;
+    const scale = chosen.height > maxH ? maxH / chosen.height : 1;
+    const width = Math.max(16, Math.round(chosen.width * scale) & ~1);
+    const height = Math.max(16, Math.round(chosen.height * scale) & ~1);
+    const shareId = "previewlive01";
+    const token = "previewtoken00000000000000000000";
+    const status: LiveShareStatus = {
+      share_id: shareId,
+      plugin_id: pluginId,
+      source_id: chosen.id,
+      source_kind: chosen.kind,
+      source_title: chosen.title,
+      app_name: chosen.app_name,
+      urls: [
+        `http://192.0.2.10:52100/live/${shareId}.mkv?token=${token}&live=1`,
+        `http://198.51.100.20:52100/live/${shareId}.mkv?token=${token}&live=1`,
+      ],
+      local_url: `http://127.0.0.1:52100/live/${shareId}.mkv?token=${token}&live=1`,
+      port: 52100,
+      width,
+      height,
+      fps: config.fps ?? 60,
+      bitrate_kbps: config.bitrate_kbps ?? 12000,
+      encoder: "NVENC H.264",
+      audio_mode:
+        chosen.kind === "display" && config.audio_mode === "process"
+          ? "system"
+          : config.audio_mode ?? "process",
+      clients: 1,
+      frames_encoded: 120,
+      started_at_ms: Date.now(),
+    };
+    previewStore.liveCapture = status;
+    return status;
+  },
+
+  async pluginCaptureStopLive(pluginId: string, shareId?: string | null): Promise<boolean> {
+    if (isTauriRuntime()) {
+      return invoke<boolean>("plugin_capture_stop_live", {
+        pluginId,
+        shareId: shareId ?? null,
+      });
+    }
+    const had = Boolean(previewStore.liveCapture);
+    previewStore.liveCapture = null;
+    return had;
+  },
+
+  async pluginCaptureStatus(pluginId: string): Promise<LiveShareStatus | null> {
+    if (isTauriRuntime()) {
+      return invoke<LiveShareStatus | null>("plugin_capture_status", { pluginId });
+    }
+    return previewStore.liveCapture;
   },
 
   async pluginWsConnect(pluginId: string, connId: string, url: string): Promise<void> {

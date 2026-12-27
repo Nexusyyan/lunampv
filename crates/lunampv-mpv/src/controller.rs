@@ -115,6 +115,27 @@ struct MpvInstance {
     last_error: Option<String>,
 }
 
+/// Returns `true` when `url` represents a live HTTP-MKV stream (e.g. Watch Together screen/window share).
+pub fn is_live_stream_url(url: &str) -> bool {
+    let trimmed = url.trim();
+    if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
+        return false;
+    }
+    if let Some((path, query)) = trimmed.split_once('?') {
+        let has_live_param = query.split('&').any(|pair| {
+            matches!(
+                pair.to_ascii_lowercase().as_str(),
+                "live=1" | "live=true"
+            )
+        });
+        if has_live_param {
+            return true;
+        }
+        return path.contains("/live/") && path.to_ascii_lowercase().ends_with(".mkv");
+    }
+    trimmed.contains("/live/") && trimmed.to_ascii_lowercase().ends_with(".mkv")
+}
+
 impl MpvInstance {
     fn create_and_init(wid: i64, config: &MpvInitConfig) -> Result<(Self, MpvInitInfo)> {
         let lib_path = resolve_libmpv_path();
@@ -424,6 +445,28 @@ impl MpvInstance {
         self.api.check(rc)
     }
 
+    fn apply_stream_cache_profile(&self, live: bool) {
+        if live {
+            let _ = self.set_property_string("cache", "yes");
+            let _ = self.set_property_string("cache-secs", "0.5");
+            let _ = self.set_property_string("cache-pause-initial", "no");
+            let _ = self.set_property_string("cache-pause-wait", "0.15");
+            let _ = self.set_property_string("demuxer-readahead-secs", "0.3");
+            let _ = self.set_property_string("demuxer-max-bytes", "16MiB");
+            let _ = self.set_property_string("demuxer-lavf-analyzeduration", "0.2");
+            let _ = self.set_property_string("hr-seek", "no");
+        } else {
+            let _ = self.set_property_string("cache", "auto");
+            let _ = self.set_property_string("cache-secs", "30");
+            let _ = self.set_property_string("cache-pause-initial", "yes");
+            let _ = self.set_property_string("cache-pause-wait", "1");
+            let _ = self.set_property_string("demuxer-readahead-secs", "60");
+            let _ = self.set_property_string("demuxer-max-bytes", "256MiB");
+            let _ = self.set_property_string("demuxer-lavf-analyzeduration", "0");
+            let _ = self.set_property_string("hr-seek", "yes");
+        }
+    }
+
     fn open_file(&self, path: &str, start_time: Option<f64>) -> Result<()> {
         let trimmed = path.trim();
         if trimmed.is_empty() {
@@ -432,7 +475,8 @@ impl MpvInstance {
             ));
         }
 
-        // Clear any network stream overrides from prior open_url calls.
+        // Clear any network stream overrides and live cache profile from prior open_url calls.
+        self.apply_stream_cache_profile(false);
         let empty_arr = Value::Array(Vec::new());
         let _ = self.set_property_node("audio-files", &empty_arr);
         let _ = self.set_property_node("http-header-fields", &empty_arr);
@@ -467,8 +511,11 @@ impl MpvInstance {
             ));
         }
 
+        let live = is_live_stream_url(trimmed_url);
+        self.apply_stream_cache_profile(live);
+
         match start_time {
-            Some(secs) if secs.is_finite() && secs > 0.0 => {
+            Some(secs) if !live && secs.is_finite() && secs > 0.0 => {
                 let _ = self.set_property_string("start", &format!("{secs:.3}"));
             }
             _ => {
@@ -1325,5 +1372,25 @@ fn worker_loop(
         if inst.drain_events(0.04) {
             pending_event_refresh = true;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_live_stream_url;
+
+    #[test]
+    fn detects_live_http_mkv_urls_without_false_positives() {
+        assert!(is_live_stream_url(
+            "http://192.0.2.10:51234/live/abc123.mkv?token=deadbeef&live=1"
+        ));
+        assert!(is_live_stream_url(
+            "http://192.0.2.15:8080/live/stream.mkv"
+        ));
+        assert!(!is_live_stream_url(
+            "http://192.0.2.10:51234/stream/abc123?token=deadbeef"
+        ));
+        assert!(!is_live_stream_url("https://www.bilibili.com/video/BV1xx"));
+        assert!(!is_live_stream_url("/media/demo/movie.mkv"));
     }
 }

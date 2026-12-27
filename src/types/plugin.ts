@@ -1,9 +1,12 @@
 import type {
   BenchmarkReport,
+  CaptureSource,
   HistoryEntry,
   HttpFetchRequest,
   HttpFetchResponse,
   HttpShareInfo,
+  LiveShareConfig,
+  LiveShareStatus,
   LocalFileEntry,
   Locale,
   MpvTelemetry,
@@ -120,6 +123,12 @@ export interface LunaPluginContext {
   readonly httpShare: {
     start(filePath: string, bindAddr?: string): Promise<HttpShareInfo>;
     stop(shareId: string): Promise<void>;
+  };
+  readonly capture?: {
+    listSources(): Promise<CaptureSource[]>;
+    startLive(config: LiveShareConfig): Promise<LiveShareStatus>;
+    stopLive(shareId?: string): Promise<boolean>;
+    getStatus(): Promise<LiveShareStatus | null>;
   };
   readonly ws: {
     connect(urlOrConnId: string, maybeUrl?: string): Promise<string>;
