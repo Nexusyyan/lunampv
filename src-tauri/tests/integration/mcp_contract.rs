@@ -1,7 +1,6 @@
 //! Real-binary MCP contract test spawning `lunampv --profile <tmp> mcp` over stdio
 //! and asserting newline-delimited JSON-RPC framing, serverInfo, tool annotations,
 //! dry_run, destructive confirm guards, audit logging, and zero stdout noise.
-#![cfg(feature = "mcp")]
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
